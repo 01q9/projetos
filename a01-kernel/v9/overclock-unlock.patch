@@ -1,0 +1,40 @@
+diff --git a/drivers/cpufreq/cpufreq.c b/drivers/cpufreq/cpufreq.c
+index 1667bc0e7..176ab4e35 100644
+--- a/drivers/cpufreq/cpufreq.c
++++ b/drivers/cpufreq/cpufreq.c
+@@ -792,7 +792,34 @@ static ssize_t store_##file_name					\
+ }
+ 
+ store_one(scaling_min_freq, min);
+-store_one(scaling_max_freq, max);
++
++/*
++ * A01 v8 overclock-unlock: the DT cpufreq tables (and the speed-bin
++ * voltage corners) already contain the top OPP steps, but userspace
++ * (vendor init/power HAL) caps scaling_max_freq below them after
++ * boot (1708800/1171200 observed vs 2016000/1459200 table max).
++ * Clamp any sysfs scaling_max_freq write up to cpuinfo.max_freq so
++ * the existing top steps stay reachable. No new frequencies or
++ * voltages are introduced. Thermal cooling still clips policy->max
++ * independently via the CPUFREQ_ADJUST notifier, and the governor
++ * still scales down when idle.
++ */
++static ssize_t store_scaling_max_freq(struct cpufreq_policy *policy,
++				      const char *buf, size_t count)
++{
++	int ret;
++	struct cpufreq_policy new_policy;
++
++	memcpy(&new_policy, policy, sizeof(*policy));
++	new_policy.min = policy->user_policy.min;
++	new_policy.max = policy->cpuinfo.max_freq;
++
++	ret = cpufreq_set_policy(policy, &new_policy);
++	if (!ret)
++		policy->user_policy.max = policy->cpuinfo.max_freq;
++
++	return ret ? ret : count;
++}
+ 
+ /**
+  * show_cpuinfo_cur_freq - current CPU frequency as detected by hardware
