@@ -11,9 +11,7 @@ Snapshot das sources dos projetos da Lizi, salvo em 2026-12-12. As sources tambe
 
 ## O que ficou de fora, e por que
 
-- Binarios: pacotes .deb, imagens boot .img, zips de TWRP, binario odin4 e artefatos de build (.theos, objetos). Source apenas, binario se regenera com os scripts de build.
-- Arvores upstream enormes: source completo do kernel (a01-kernel*/kernel-src), clone do odin4, dependencias e toolchains. Ficou so o trabalho nosso: patches, configs, scripts e relatorios.
-- Arquivos pessoais do aparelho, como o status do dpkg corrigido.
+- por enquanto nada.
 
 ## Datas
 
