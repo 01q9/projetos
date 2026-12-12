@@ -19,4 +19,3 @@ Snapshot das sources dos meus projetos pessoais, salvo em 2026-12-12. As sources
 - a01-kernel v1 a v7: 2026-12-10 a 2026-12-11
 - ios26-spoofer: 2026-12-11
 - odin4-arm64: 2026-12-12
-- Snapshot enviado ao GitHub: 2026-12-12
