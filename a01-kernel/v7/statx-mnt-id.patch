@@ -1,0 +1,116 @@
+--- orig/include/uapi/linux/stat.h	2026-12-11 15:45:20.034457077 +0000
++++ /home/hatch/workspace/a01-kernel-v2/kernel-src/include/uapi/linux/stat.h	2026-12-11 15:45:27.493419645 +0000
+@@ -103,7 +103,12 @@
+ 	__u32	stx_dev_minor;
+ 
+ 	/* 0x90 */
+-	__u64	__spare2[14];	/* Spare space for future expansion */
++	__u64	stx_mnt_id;	/* Mount ID containing the file [uncond] */
++	__u32	stx_dio_mem_align; /* Memory buffer alignment for direct I/O */
++	__u32	stx_dio_offset_align; /* File offset alignment for direct I/O */
++
++	/* 0xa0 */
++	__u64	__spare3[12];	/* Spare space for future expansion */
+ 
+ 	/* 0x100 */
+ };
+@@ -129,7 +134,9 @@
+ #define STATX_BLOCKS		0x00000400U	/* Want/got stx_blocks */
+ #define STATX_BASIC_STATS	0x000007ffU	/* The stuff in the normal stat struct */
+ #define STATX_BTIME		0x00000800U	/* Want/got stx_btime */
+-#define STATX_ALL		0x00000fffU	/* All currently supported flags */
++#define STATX_MNT_ID		0x00001000U	/* Got stx_mnt_id */
++#define STATX_MNT_ID_UNIQUE	0x00004000U	/* Want/got unique stx_mnt_id */
++#define STATX_ALL		0x00000fffU	/* Deprecated: use BASIC_STATS|BTIME */
+ #define STATX__RESERVED		0x80000000U	/* Reserved for future struct statx expansion */
+ 
+ /*
+--- orig/include/linux/stat.h	2026-12-11 15:45:20.041516642 +0000
++++ /home/hatch/workspace/a01-kernel-v2/kernel-src/include/linux/stat.h	2026-12-11 15:45:29.431419713 +0000
+@@ -40,6 +40,7 @@
+ 	u64		attributes;
+ 	u64		attributes_mask;
+ 	struct timespec	btime;		/* File creation time */
++	u64		mnt_id;		/* Mount ID containing the file */
+ 
+ #define KSTAT_ATTR_FS_IOC_FLAGS				\
+ 	(STATX_ATTR_COMPRESSED |			\
+--- orig/fs/stat.c	2026-12-11 15:45:20.043647937 +0000
++++ /home/hatch/workspace/a01-kernel-v2/kernel-src/fs/stat.c	2026-12-11 15:45:53.626420561 +0000
+@@ -18,6 +18,8 @@
+ #include <asm/uaccess.h>
+ #include <asm/unistd.h>
+ 
++#include "mount.h"
++
+ void generic_fillattr(struct inode *inode, struct kstat *stat)
+ {
+ 	stat->dev = inode->i_sb->s_dev;
+@@ -162,6 +164,17 @@
+  *   the bit (e.g. glib/OSTree, which fail with ENODATA otherwise) see a
+  *   complete mask. The btime value on non-ext4/f2fs files is therefore
+  *   an approximation, not the real creation time.
++ *
++ * v7 extension: STATX_MNT_ID (5.8) and STATX_MNT_ID_UNIQUE (6.8).
++ * Both bits describe the same stx_mnt_id field (offset 0x90); UNIQUE
++ * only changes the value returned there to the never-reused 64-bit
++ * mount ID. 4.9 has no such ID -- struct mount.mnt_id is a small int
++ * from an IDA and is reused after umount. We return the real mnt_id
++ * (distinct per live mount, stable while mounted, matches
++ * /proc/self/mountinfo), and when UNIQUE is requested we return it
++ * offset by 2^32, the range modern kernels reserve for unique IDs.
++ * That value can still be reused after umount+remount, unlike a true
++ * 6.8 unique ID; same-mount comparisons (what OSTree does) are exact.
+  */
+ int vfs_statx_fd(unsigned int fd, struct kstat *stat,
+ 		 u32 request_mask, unsigned int query_flags)
+@@ -177,6 +190,11 @@
+ 	f = fdget_raw(fd);
+ 	if (f.file) {
+ 		error = vfs_getattr(&f.file->f_path, stat);
++		if (!error) {
++			stat->mnt_id = real_mount(f.file->f_path.mnt)->mnt_id;
++			stat->result_mask |= STATX_MNT_ID |
++					     STATX_MNT_ID_UNIQUE;
++		}
+ 		fdput(f);
+ 	}
+ 	return error;
+@@ -209,6 +227,8 @@
+ 		goto out;
+ 
+ 	error = vfs_getattr(&path, stat);
++	if (!error)
++		stat->mnt_id = real_mount(path.mnt)->mnt_id;
+ 	path_put(&path);
+ 	if (retry_estale(error, lookup_flags)) {
+ 		lookup_flags |= LOOKUP_REVAL;
+@@ -225,6 +245,8 @@
+ 			stat->btime = stat->ctime;
+ 			stat->result_mask |= STATX_BTIME;
+ 		}
++		/* stx_mnt_id was filled from the vfsmount above. */
++		stat->result_mask |= STATX_MNT_ID | STATX_MNT_ID_UNIQUE;
+ 	}
+ 	return error;
+ }
+@@ -573,6 +595,7 @@
+ 	tmp.stx_rdev_minor = MINOR(stat->rdev);
+ 	tmp.stx_dev_major = MAJOR(stat->dev);
+ 	tmp.stx_dev_minor = MINOR(stat->dev);
++	tmp.stx_mnt_id = stat->mnt_id;
+ 
+ 	return copy_to_user(buffer, &tmp, sizeof(tmp)) ? -EFAULT : 0;
+ }
+@@ -607,6 +630,11 @@
+ 	if (error)
+ 		return error;
+ 
++	/* Unique mount IDs live above 2^32 on modern kernels (see the
++	 * v7 note above vfs_statx_fd); classic IDs match mountinfo. */
++	if (mask & STATX_MNT_ID_UNIQUE)
++		stat.mnt_id += 1ULL << 32;
++
+ 	return cp_statx(&stat, buffer);
+ }
+ 

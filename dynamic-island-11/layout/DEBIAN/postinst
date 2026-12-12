@@ -1,0 +1,6 @@
+#!/bin/sh
+# DynamicIsland11 — pós-instalação, v1.2.0
+# SEM respring automático: o Sileo/Dopamine pede o respring quando
+# você quiser. Respring automático com sbreload/killall SpringBoard
+# estava causando respring duplo e problemas no Dopamine 3.0.
+exit 0

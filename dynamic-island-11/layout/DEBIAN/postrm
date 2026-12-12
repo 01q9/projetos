@@ -1,0 +1,6 @@
+#!/bin/sh
+# DynamicIsland11 — pós-remoção, v1.2.0
+# Limpa as preferências. SEM respring automático.
+rm -f /var/jb/Library/Preferences/com.lizi.dynamicisland11.plist
+rm -f /Library/Preferences/com.lizi.dynamicisland11.plist
+exit 0

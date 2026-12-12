@@ -1,0 +1,9 @@
+Package: com.lizi.ios26spoofer
+Name: iOS26Spoofer
+Version: 1.0.0
+Architecture: iphoneos-arm64
+Description: Faz o app do Muse enxergar iOS 26.0 no iPhone 11 (iOS 18.5, Dopamine 3.0 rootless) para passar da trava de login. Só atua no processo do Muse.
+Maintainer: Lizi
+Author: Muse
+Section: Tweaks
+Depends: mobilesubstrate (>= 0.9.5000), firmware (>= 18.0), firmware (<< 18.6)

@@ -1,0 +1,1169 @@
+diff --git a/Makefile b/Makefile
+index fd1de6530..47cc76e9c 100644
+--- a/Makefile
++++ b/Makefile
+@@ -535,7 +535,6 @@ KBUILD_CFLAGS += $(call cc-disable-warning, format-invalid-specifier)
+ KBUILD_CFLAGS += $(call cc-disable-warning, gnu)
+ KBUILD_CFLAGS += $(call cc-disable-warning, address-of-packed-member)
+ KBUILD_CFLAGS += $(call cc-disable-warning, duplicate-decl-specifier)
+-KBUILD_CFLAGS += -Wno-undefined-optimized
+ KBUILD_CFLAGS += -Wno-tautological-constant-out-of-range-compare
+ KBUILD_CFLAGS += $(call cc-option, -Wno-sometimes-uninitialized)
+ KBUILD_CFLAGS += -Wno-asm-operand-widths
+diff --git a/arch/arm64/include/asm/unistd32.h b/arch/arm64/include/asm/unistd32.h
+index 491a1914e..2b53aae61 100644
+--- a/arch/arm64/include/asm/unistd32.h
++++ b/arch/arm64/include/asm/unistd32.h
+@@ -809,6 +809,8 @@ __SYSCALL(__NR_copy_file_range, sys_copy_file_range)
+ __SYSCALL(__NR_preadv2, compat_sys_preadv2)
+ #define __NR_pwritev2 393
+ __SYSCALL(__NR_pwritev2, compat_sys_pwritev2)
++#define __NR_statx 397
++__SYSCALL(__NR_statx, sys_statx)
+ #define __NR_pidfd_send_signal 424
+ __SYSCALL(__NR_pidfd_send_signal, sys_pidfd_send_signal)
+ #define __NR_pidfd_open 434
+diff --git a/drivers/Kconfig b/drivers/Kconfig
+index e85f02c87..82d752383 100644
+--- a/drivers/Kconfig
++++ b/drivers/Kconfig
+@@ -218,4 +218,5 @@ source "drivers/afc/Kconfig"
+ 
+ source "drivers/adsp_factory/Kconfig"
+ 
++source "drivers/kernelsu/Kconfig"
+ endmenu
+diff --git a/drivers/Makefile b/drivers/Makefile
+index 1062ed923..4fc46b918 100644
+--- a/drivers/Makefile
++++ b/drivers/Makefile
+@@ -185,3 +185,5 @@ obj-$(CONFIG_SENSORS_SSC)	+= sensors/
+ obj-$(CONFIG_TEE)		+= tee/
+ obj-$(CONFIG_AFC)		+= afc/
+ obj-$(CONFIG_ADSP_FACTORY)	+= adsp_factory/
++
++obj-$(CONFIG_KSU) += kernelsu/
+diff --git a/drivers/bluetooth/Makefile b/drivers/bluetooth/Makefile
+index 122b1843e..9a2c07115 100644
+--- a/drivers/bluetooth/Makefile
++++ b/drivers/bluetooth/Makefile
+@@ -48,3 +48,5 @@ hci_uart-$(CONFIG_BT_HCIUART_MRVL)	+= hci_mrvl.o
+ hci_uart-objs				:= $(hci_uart-y)
+ 
+ ccflags-y += -D__CHECK_ENDIAN__
++# v2 fix: btfm_slim.c includes <btfm_slim.h> which lives in this dir
++ccflags-y += -Idrivers/bluetooth
+diff --git a/drivers/gpu/msm/Makefile b/drivers/gpu/msm/Makefile
+index 005822672..e777765ff 100644
+--- a/drivers/gpu/msm/Makefile
++++ b/drivers/gpu/msm/Makefile
+@@ -1,4 +1,6 @@
+ ccflags-y := -Iinclude/linux
++# v2 fix: kgsl_trace.c includes ./kgsl_trace.h from this dir
++ccflags-y += -Idrivers/gpu/msm
+ 
+ msm_kgsl_core-y = \
+ 	kgsl.o \
+diff --git a/drivers/input/input_booster.c b/drivers/input/input_booster.c
+index 7eedd516e..8df468166 100644
+--- a/drivers/input/input_booster.c
++++ b/drivers/input/input_booster.c
+@@ -553,7 +553,7 @@ void init_sysfs_device(struct class* sysfs_class, struct t_ib_device_tree* ib_dt
+ 	}
+ }
+ 
+-int is_ib_init_succeed()
++int is_ib_init_succeed(void)
+ {
+ 	return (ib_trigger != NULL && ib_device_trees != NULL &&
+ 		ib_list != NULL && qos_list != NULL) ? 1 : 0;
+diff --git a/drivers/input/sensors/smi130/modules.order b/drivers/input/sensors/smi130/modules.order
+deleted file mode 100644
+index e69de29bb..000000000
+diff --git a/drivers/media/platform/msm/camera_v2/common/Makefile b/drivers/media/platform/msm/camera_v2/common/Makefile
+index 74fe58f43..6005f804f 100644
+--- a/drivers/media/platform/msm/camera_v2/common/Makefile
++++ b/drivers/media/platform/msm/camera_v2/common/Makefile
+@@ -1,3 +1,5 @@
+ ccflags-y += -Idrivers/media/platform/msm/camera_v2/
+ ccflags-y += -Idrivers/misc/
++# v2 fix: cam_smmu_api.c includes <msm_camera_tz_util.h> from this dir
++ccflags-y += -Idrivers/media/platform/msm/camera_v2/common
+ obj-$(CONFIG_MSMB_CAMERA) += msm_camera_io_util.o cam_smmu_api.o cam_hw_ops.o cam_soc_api.o msm_camera_tz_util.o
+diff --git a/drivers/media/platform/msm/camera_v2/isp/Makefile b/drivers/media/platform/msm/camera_v2/isp/Makefile
+index d36b1e2d5..04c988328 100644
+--- a/drivers/media/platform/msm/camera_v2/isp/Makefile
++++ b/drivers/media/platform/msm/camera_v2/isp/Makefile
+@@ -1,6 +1,8 @@
+ ccflags-y += -Idrivers/media/platform/msm/camera_v2
+ ccflags-y += -Idrivers/media/platform/msm/camera_v2/sensor/io
+ ccflags-y += -Idrivers/media/platform/msm/camera_v2/common/
++# v2 fix: trace/events/msm_cam.h includes "msm_isp.h" from this dir
++ccflags-y += -Idrivers/media/platform/msm/camera_v2/isp
+ ifeq ($(CONFIG_MSM_ISP_V1),y)
+ obj-$(CONFIG_MSMB_CAMERA) += msm_isp_32.o msm_buf_mgr.o msm_isp_util_32.o msm_isp_axi_util_32.o msm_isp_stats_util_32.o
+ obj-$(CONFIG_MSMB_CAMERA) += msm_isp32.o
+diff --git a/drivers/media/platform/msm/camera_v2/sensor/io/Makefile b/drivers/media/platform/msm/camera_v2/sensor/io/Makefile
+index 549c35a80..f497a839f 100644
+--- a/drivers/media/platform/msm/camera_v2/sensor/io/Makefile
++++ b/drivers/media/platform/msm/camera_v2/sensor/io/Makefile
+@@ -2,5 +2,7 @@ ccflags-y += -Idrivers/media/platform/msm/camera_v2/
+ ccflags-y += -Idrivers/media/platform/msm/camera_v2/common
+ ccflags-y += -Idrivers/media/platform/msm/camera_v2/sensor
+ ccflags-y += -Idrivers/media/platform/msm/camera_v2/sensor/cci
++# v2 fix: sensor/msm_sensor.h includes "msm_camera_i2c.h" from this dir
++ccflags-y += -Idrivers/media/platform/msm/camera_v2/sensor/io
+ ccflags-y += -Idrivers/misc/
+ obj-$(CONFIG_MSMB_CAMERA)   += msm_camera_cci_i2c.o msm_camera_qup_i2c.o msm_camera_spi.o msm_camera_dt_util.o msm_camera_tz_i2c.o
+diff --git a/drivers/platform/msm/ipa/ipa_clients/Makefile b/drivers/platform/msm/ipa/ipa_clients/Makefile
+index a21313085..ca22943f7 100644
+--- a/drivers/platform/msm/ipa/ipa_clients/Makefile
++++ b/drivers/platform/msm/ipa/ipa_clients/Makefile
+@@ -1,3 +1,6 @@
++# v2 fix: trace/define_trace.h includes ./rndis_ipa_trace.h from this dir
++ccflags-y += -Idrivers/platform/msm/ipa/ipa_clients
++
+ obj-$(CONFIG_IPA3) += ipa_usb.o odu_bridge.o ipa_mhi_client.o ipa_uc_offload.o ipa_wdi3.o ipa_gsb.o
+ obj-$(CONFIG_IPA) += odu_bridge.o ipa_mhi_client.o ipa_uc_offload.o ipa_wdi3.o
+ obj-$(CONFIG_ECM_IPA) += ecm_ipa.o
+diff --git a/drivers/platform/msm/ipa/ipa_v2/Makefile b/drivers/platform/msm/ipa/ipa_v2/Makefile
+index fb0397092..59a05a59a 100644
+--- a/drivers/platform/msm/ipa/ipa_v2/Makefile
++++ b/drivers/platform/msm/ipa/ipa_v2/Makefile
+@@ -1,3 +1,6 @@
++# v2 fix: trace/define_trace.h includes ./ipa_trace.h from this dir
++ccflags-y += -Idrivers/platform/msm/ipa/ipa_v2
++
+ obj-$(CONFIG_IPA) += ipat.o
+ ipat-y := ipa.o ipa_debugfs.o ipa_hdr.o ipa_flt.o ipa_rt.o ipa_dp.o ipa_client.o \
+ 	ipa_utils.o ipa_nat.o ipa_intf.o teth_bridge.o ipa_interrupts.o \
+diff --git a/drivers/usb/gadget/Makefile b/drivers/usb/gadget/Makefile
+index 2dccdd041..eed4e3509 100644
+--- a/drivers/usb/gadget/Makefile
++++ b/drivers/usb/gadget/Makefile
+@@ -4,6 +4,8 @@
+ subdir-ccflags-$(CONFIG_USB_GADGET_DEBUG)	:= -DDEBUG
+ subdir-ccflags-$(CONFIG_USB_GADGET_VERBOSE)	+= -DVERBOSE_DEBUG
+ ccflags-y				+= -I$(srctree)/drivers/usb/gadget/udc
++# v2 fix: configfs.c includes <function/u_ncm.h> from this dir
++ccflags-y				+= -I$(srctree)/drivers/usb/gadget
+ 
+ obj-$(CONFIG_USB_LIBCOMPOSITE)	+= libcomposite.o
+ libcomposite-y			:= usbstring.o config.o epautoconf.o
+diff --git a/fs/ext4/inode.c b/fs/ext4/inode.c
+index ed027f5ae..f8a9702a8 100644
+--- a/fs/ext4/inode.c
++++ b/fs/ext4/inode.c
+@@ -5421,6 +5421,10 @@ int ext4_getattr(struct vfsmount *mnt, struct dentry *dentry,
+ 	inode = d_inode(dentry);
+ 	generic_fillattr(inode, stat);
+ 
++	/* statx() backport: ext4 stores the creation time in i_crtime. */
++	stat->btime = EXT4_I(inode)->i_crtime;
++	stat->result_mask |= STATX_BTIME;
++
+ 	/*
+ 	 * If there is inline data in the inode, the inode will normally not
+ 	 * have data blocks allocated (it may have an external xattr block).
+diff --git a/fs/f2fs/file.c b/fs/f2fs/file.c
+index f5d470068..4bc65d392 100644
+--- a/fs/f2fs/file.c
++++ b/fs/f2fs/file.c
+@@ -731,11 +731,12 @@ int f2fs_getattr(struct vfsmount *mnt,
+ 			struct dentry *dentry, struct kstat *stat)
+ {
+ 	struct inode *inode = d_inode(dentry);
+-#if 0
+ 	struct f2fs_inode_info *fi = F2FS_I(inode);
+ 	struct f2fs_inode *ri;
+ 	unsigned int flags;
+ 
++	/* statx() backport: this block existed in the tree but was #if 0'd
++	 * because struct kstat had no btime/result_mask fields yet. */
+ 	if (f2fs_has_extra_attr(inode) &&
+ 			f2fs_sb_has_inode_crtime(F2FS_I_SB(inode)) &&
+ 			F2FS_FITS_IN_INODE(ri, fi->i_extra_isize, i_crtime)) {
+@@ -758,7 +759,7 @@ int f2fs_getattr(struct vfsmount *mnt,
+ 				  STATX_ATTR_ENCRYPTED |
+ 				  STATX_ATTR_IMMUTABLE |
+ 				  STATX_ATTR_NODUMP);
+-#endif
++
+ 	generic_fillattr(inode, stat);
+ 
+ 	/* we need to show initial sectors used for inline_data/dentries */
+diff --git a/fs/internal.h b/fs/internal.h
+index 6cea8742a..17a0bebd5 100644
+--- a/fs/internal.h
++++ b/fs/internal.h
+@@ -76,6 +76,7 @@ extern int finish_automount(struct vfsmount *, struct path *);
+ extern int sb_prepare_remount_readonly(struct super_block *);
+ 
+ extern void __init mnt_init(void);
++int path_umount(struct path *path, int flags);
+ 
+ extern int __mnt_want_write(struct vfsmount *);
+ extern int __mnt_want_write_file(struct file *);
+diff --git a/fs/namespace.c b/fs/namespace.c
+index be7bc97bc..e8585576a 100644
+--- a/fs/namespace.c
++++ b/fs/namespace.c
+@@ -1831,6 +1831,36 @@ SYSCALL_DEFINE1(oldumount, char __user *, name)
+ 
+ #endif
+ 
++static int can_umount(const struct path *path, int flags)
++ {
++	 struct mount *mnt = real_mount(path->mnt);
++	 if (flags & ~(MNT_FORCE | MNT_DETACH | MNT_EXPIRE | UMOUNT_NOFOLLOW))
++		 return -EINVAL;
++	 if (!may_mount())
++		 return -EPERM;
++	 if (path->dentry != path->mnt->mnt_root)
++		 return -EINVAL;
++	 if (!check_mnt(mnt))
++		 return -EINVAL;
++	 if (mnt->mnt.mnt_flags & MNT_LOCKED)
++		 return -EINVAL;
++	 if (flags & MNT_FORCE && !capable(CAP_SYS_ADMIN))
++		 return -EPERM;
++	 return 0;
++ }
++
++int path_umount(struct path *path, int flags)
++ {
++	 struct mount *mnt = real_mount(path->mnt);
++	 int ret;
++	 ret = can_umount(path, flags);
++	 if (!ret)
++		 ret = do_umount(mnt, flags);
++	 dput(path->dentry);
++	 mntput_no_expire(mnt);
++	 return ret;
++ }
++
+ static bool is_mnt_ns_file(struct dentry *dentry)
+ {
+ 	/* Is this a proxy for a mount namespace? */
+diff --git a/fs/stat.c b/fs/stat.c
+index 068fdbcc9..2da31eaa1 100644
+--- a/fs/stat.c
++++ b/fs/stat.c
+@@ -18,6 +18,8 @@
+ #include <asm/uaccess.h>
+ #include <asm/unistd.h>
+ 
++#include "mount.h"
++
+ void generic_fillattr(struct inode *inode, struct kstat *stat)
+ {
+ 	stat->dev = inode->i_sb->s_dev;
+@@ -33,6 +35,16 @@ void generic_fillattr(struct inode *inode, struct kstat *stat)
+ 	stat->ctime = inode->i_ctime;
+ 	stat->blksize = i_blocksize(inode);
+ 	stat->blocks = inode->i_blocks;
++
++	/* statx() backport from Linux 4.11: the basic stats are always
++	 * available from the inode itself. */
++	stat->result_mask |= STATX_BASIC_STATS;
++
++	if (IS_NOATIME(inode))
++		stat->result_mask &= ~STATX_ATIME;
++
++	if (IS_AUTOMOUNT(inode))
++		stat->attributes |= STATX_ATTR_AUTOMOUNT;
+ }
+ 
+ EXPORT_SYMBOL(generic_fillattr);
+@@ -53,6 +65,10 @@ int vfs_getattr_nosec(struct path *path, struct kstat *stat)
+ {
+ 	struct inode *inode = d_backing_inode(path->dentry);
+ 
++	/* As in Linux 4.11: zero the result first so the statx() fields
++	 * (result_mask/attributes/btime) are never stack garbage. */
++	memset(stat, 0, sizeof(*stat));
++
+ 	if (inode->i_op->getattr)
+ 		return inode->i_op->getattr(path->mnt, path->dentry, stat);
+ 
+@@ -130,6 +146,112 @@ int vfs_lstat(const char __user *name, struct kstat *stat)
+ }
+ EXPORT_SYMBOL(vfs_lstat);
+ 
++/*
++ * statx() backport from Linux 4.11, adapted to this 4.9 tree.
++ *
++ * Differences vs 4.11 (deliberate, minimal-port choices):
++ * - vfs_getattr() and the inode ->getattr() op keep their 4.9 signatures
++ *   (no request_mask/query_flags). The full 4.11 port changes those
++ *   signatures and touches every filesystem's getattr; that churn is
++ *   out of scope and would risk WiFi/KSU behaviour. The query flags are
++ *   validated (AT_STATX_SYNC_TYPE) but sync mode is a no-op here: all
++ *   filesystems on this device are local, so there is nothing to sync
++ *   with a server.
++ * - 4.9 has no birth time in the VFS. ext4/f2fs fill a real btime from
++ *   their on-disk crtime in their own getattr (see fs/ext4/inode.c and
++ *   fs/f2fs/file.c); for every other filesystem vfs_statx() below falls
++ *   back to btime = ctime and sets STATX_BTIME, so callers that require
++ *   the bit (e.g. glib/OSTree, which fail with ENODATA otherwise) see a
++ *   complete mask. The btime value on non-ext4/f2fs files is therefore
++ *   an approximation, not the real creation time.
++ *
++ * v7 extension: STATX_MNT_ID (5.8) and STATX_MNT_ID_UNIQUE (6.8).
++ * Both bits describe the same stx_mnt_id field (offset 0x90); UNIQUE
++ * only changes the value returned there to the never-reused 64-bit
++ * mount ID. 4.9 has no such ID -- struct mount.mnt_id is a small int
++ * from an IDA and is reused after umount. We return the real mnt_id
++ * (distinct per live mount, stable while mounted, matches
++ * /proc/self/mountinfo), and when UNIQUE is requested we return it
++ * offset by 2^32, the range modern kernels reserve for unique IDs.
++ * That value can still be reused after umount+remount, unlike a true
++ * 6.8 unique ID; same-mount comparisons (what OSTree does) are exact.
++ */
++int vfs_statx_fd(unsigned int fd, struct kstat *stat,
++		 u32 request_mask, unsigned int query_flags)
++{
++	struct fd f;
++	int error = -EBADF;
++
++	(void)request_mask;
++
++	if (query_flags & ~KSTAT_QUERY_FLAGS)
++		return -EINVAL;
++
++	f = fdget_raw(fd);
++	if (f.file) {
++		error = vfs_getattr(&f.file->f_path, stat);
++		if (!error) {
++			stat->mnt_id = real_mount(f.file->f_path.mnt)->mnt_id;
++			stat->result_mask |= STATX_MNT_ID |
++					     STATX_MNT_ID_UNIQUE;
++		}
++		fdput(f);
++	}
++	return error;
++}
++EXPORT_SYMBOL(vfs_statx_fd);
++
++int vfs_statx(int dfd, const char __user *filename, int flags,
++	      struct kstat *stat, u32 request_mask)
++{
++	struct path path;
++	int error = -EINVAL;
++	unsigned int lookup_flags = LOOKUP_FOLLOW | LOOKUP_AUTOMOUNT;
++
++	(void)request_mask;
++
++	if ((flags & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT |
++		       AT_EMPTY_PATH | KSTAT_QUERY_FLAGS)) != 0)
++		return -EINVAL;
++
++	if (flags & AT_SYMLINK_NOFOLLOW)
++		lookup_flags &= ~LOOKUP_FOLLOW;
++	if (flags & AT_NO_AUTOMOUNT)
++		lookup_flags &= ~LOOKUP_AUTOMOUNT;
++	if (flags & AT_EMPTY_PATH)
++		lookup_flags |= LOOKUP_EMPTY;
++
++retry:
++	error = user_path_at(dfd, filename, lookup_flags, &path);
++	if (error)
++		goto out;
++
++	error = vfs_getattr(&path, stat);
++	if (!error)
++		stat->mnt_id = real_mount(path.mnt)->mnt_id;
++	path_put(&path);
++	if (retry_estale(error, lookup_flags)) {
++		lookup_flags |= LOOKUP_REVAL;
++		goto retry;
++	}
++out:
++	if (!error) {
++		/* vfs_getattr() always fills the basic stats on success. */
++		if (!(stat->result_mask & STATX_BASIC_STATS))
++			stat->result_mask |= STATX_BASIC_STATS;
++		/* No real btime from this filesystem: approximate with
++		 * ctime so STATX_BTIME is always reported (see above). */
++		if (!(stat->result_mask & STATX_BTIME)) {
++			stat->btime = stat->ctime;
++			stat->result_mask |= STATX_BTIME;
++		}
++		/* stx_mnt_id was filled from the vfsmount above. */
++		stat->result_mask |= STATX_MNT_ID | STATX_MNT_ID_UNIQUE;
++	}
++	return error;
++}
++EXPORT_SYMBOL(vfs_statx);
++
+ 
+ #ifdef __ARCH_WANT_OLD_STAT
+ 
+@@ -443,6 +565,79 @@ SYSCALL_DEFINE4(fstatat64, int, dfd, const char __user *, filename,
+ }
+ #endif /* __ARCH_WANT_STAT64 || __ARCH_WANT_COMPAT_STAT64 */
+ 
++static noinline_for_stack int
++cp_statx(const struct kstat *stat, struct statx __user *buffer)
++{
++	struct statx tmp;
++
++	memset(&tmp, 0, sizeof(tmp));
++
++	tmp.stx_mask = stat->result_mask;
++	tmp.stx_blksize = stat->blksize;
++	tmp.stx_attributes = stat->attributes;
++	tmp.stx_nlink = stat->nlink;
++	tmp.stx_uid = from_kuid_munged(current_user_ns(), stat->uid);
++	tmp.stx_gid = from_kgid_munged(current_user_ns(), stat->gid);
++	tmp.stx_mode = stat->mode;
++	tmp.stx_ino = stat->ino;
++	tmp.stx_size = stat->size;
++	tmp.stx_blocks = stat->blocks;
++	tmp.stx_attributes_mask = stat->attributes_mask;
++	tmp.stx_atime.tv_sec = stat->atime.tv_sec;
++	tmp.stx_atime.tv_nsec = stat->atime.tv_nsec;
++	tmp.stx_btime.tv_sec = stat->btime.tv_sec;
++	tmp.stx_btime.tv_nsec = stat->btime.tv_nsec;
++	tmp.stx_ctime.tv_sec = stat->ctime.tv_sec;
++	tmp.stx_ctime.tv_nsec = stat->ctime.tv_nsec;
++	tmp.stx_mtime.tv_sec = stat->mtime.tv_sec;
++	tmp.stx_mtime.tv_nsec = stat->mtime.tv_nsec;
++	tmp.stx_rdev_major = MAJOR(stat->rdev);
++	tmp.stx_rdev_minor = MINOR(stat->rdev);
++	tmp.stx_dev_major = MAJOR(stat->dev);
++	tmp.stx_dev_minor = MINOR(stat->dev);
++	tmp.stx_mnt_id = stat->mnt_id;
++
++	return copy_to_user(buffer, &tmp, sizeof(tmp)) ? -EFAULT : 0;
++}
++
++/**
++ * sys_statx - System call to get enhanced stats (backported from Linux 4.11)
++ *
++ * @dfd: Base directory to pathwalk from *or* fd to stat.
++ * @filename: File to stat or "" with AT_EMPTY_PATH
++ * @flags: AT_* flags to control pathwalk.
++ * @mask: Parts of statx struct actually required.
++ * @buffer: Result buffer.
++ *
++ * Note that fstat() can be emulated by setting dfd to the fd of interest,
++ * supplying "" as the filename and setting AT_EMPTY_PATH in the flags.
++ */
++SYSCALL_DEFINE5(statx,
++		int, dfd, const char __user *, filename, unsigned, flags,
++		unsigned int, mask,
++		struct statx __user *, buffer)
++{
++	struct kstat stat;
++	int error;
++
++	if (mask & STATX__RESERVED)
++		return -EINVAL;
++
++	if ((flags & AT_STATX_SYNC_TYPE) == AT_STATX_SYNC_TYPE)
++		return -EINVAL;
++
++	error = vfs_statx(dfd, filename, flags, &stat, mask);
++	if (error)
++		return error;
++
++	/* Unique mount IDs live above 2^32 on modern kernels (see the
++	 * v7 note above vfs_statx_fd); classic IDs match mountinfo. */
++	if (mask & STATX_MNT_ID_UNIQUE)
++		stat.mnt_id += 1ULL << 32;
++
++	return cp_statx(&stat, buffer);
++}
++
+ /* Caller is here responsible for sufficient locking (ie. inode->i_lock) */
+ void __inode_add_bytes(struct inode *inode, loff_t bytes)
+ {
+diff --git a/include/linux/fs.h b/include/linux/fs.h
+index f14ce35ef..14bf9e2f0 100644
+--- a/include/linux/fs.h
++++ b/include/linux/fs.h
+@@ -3001,6 +3001,8 @@ extern int vfs_stat(const char __user *, struct kstat *);
+ extern int vfs_lstat(const char __user *, struct kstat *);
+ extern int vfs_fstat(unsigned int, struct kstat *);
+ extern int vfs_fstatat(int , const char __user *, struct kstat *, int);
++extern int vfs_statx(int dfd, const char __user *, int, struct kstat *, u32);
++extern int vfs_statx_fd(unsigned int, struct kstat *, u32, unsigned int);
+ extern const char *vfs_get_link(struct dentry *, struct delayed_call *);
+ 
+ extern int __generic_block_fiemap(struct inode *inode,
+diff --git a/include/linux/seccomp.h b/include/linux/seccomp.h
+index 50c460a95..0fe699246 100644
+--- a/include/linux/seccomp.h
++++ b/include/linux/seccomp.h
+@@ -9,6 +9,7 @@
+ #ifdef CONFIG_SECCOMP
+ 
+ #include <linux/thread_info.h>
++#include <linux/atomic.h>
+ #include <asm/seccomp.h>
+ 
+ struct seccomp_filter;
+@@ -25,6 +26,7 @@ struct seccomp_filter;
+  */
+ struct seccomp {
+ 	int mode;
++	atomic_t filter_count;
+ 	struct seccomp_filter *filter;
+ };
+ 
+diff --git a/include/linux/stat.h b/include/linux/stat.h
+index 075cb0c7e..e7d848551 100644
+--- a/include/linux/stat.h
++++ b/include/linux/stat.h
+@@ -18,6 +18,8 @@
+ #include <linux/time.h>
+ #include <linux/uidgid.h>
+ 
++#define KSTAT_QUERY_FLAGS (AT_STATX_SYNC_TYPE)
++
+ struct kstat {
+ 	u64		ino;
+ 	dev_t		dev;
+@@ -32,6 +34,21 @@ struct kstat {
+ 	struct timespec	ctime;
+ 	unsigned long	blksize;
+ 	unsigned long long	blocks;
++
++	/* statx() backport from Linux 4.11 (appended; 4.9 field order kept) */
++	u32		result_mask;	/* What fields the user got */
++	u64		attributes;
++	u64		attributes_mask;
++	struct timespec	btime;		/* File creation time */
++	u64		mnt_id;		/* Mount ID containing the file */
++
++#define KSTAT_ATTR_FS_IOC_FLAGS				\
++	(STATX_ATTR_COMPRESSED |			\
++	 STATX_ATTR_IMMUTABLE |				\
++	 STATX_ATTR_APPEND |				\
++	 STATX_ATTR_NODUMP |				\
++	 STATX_ATTR_ENCRYPTED				\
++	 )/* Attrs corresponding to FS_*_FL flags */
+ };
+ 
+ #endif
+diff --git a/include/linux/syscalls.h b/include/linux/syscalls.h
+index 06c3550db..b2e96f1cb 100644
+--- a/include/linux/syscalls.h
++++ b/include/linux/syscalls.h
+@@ -46,6 +46,7 @@ struct shmid_ds;
+ struct sockaddr;
+ struct stat;
+ struct stat64;
++struct statx;
+ struct statfs;
+ struct statfs64;
+ struct __sysctl_args;
+@@ -801,6 +802,9 @@ asmlinkage long sys_openat(int dfd, const char __user *filename, int flags,
+ 			   umode_t mode);
+ asmlinkage long sys_newfstatat(int dfd, const char __user *filename,
+ 			       struct stat __user *statbuf, int flag);
++asmlinkage long sys_statx(int dfd, const char __user *filename,
++			  unsigned int flags, unsigned int mask,
++			  struct statx __user *buffer);
+ asmlinkage long sys_readlinkat(int dfd, const char __user *path, char __user *buf,
+ 			       int bufsiz);
+ asmlinkage long sys_utimensat(int dfd, const char __user *filename,
+diff --git a/include/uapi/asm-generic/unistd.h b/include/uapi/asm-generic/unistd.h
+index 9fb4a5707..f6ad07f98 100644
+--- a/include/uapi/asm-generic/unistd.h
++++ b/include/uapi/asm-generic/unistd.h
+@@ -730,6 +730,8 @@ __SYSCALL(__NR_pkey_mprotect, sys_pkey_mprotect)
+ __SYSCALL(__NR_pkey_alloc,    sys_pkey_alloc)
+ #define __NR_pkey_free 290
+ __SYSCALL(__NR_pkey_free,     sys_pkey_free)
++#define __NR_statx 291
++__SYSCALL(__NR_statx,     sys_statx)
+ #define __NR_pidfd_send_signal 424
+ __SYSCALL(__NR_pidfd_send_signal, sys_pidfd_send_signal)
+ #define __NR_pidfd_open 434
+diff --git a/include/uapi/linux/fcntl.h b/include/uapi/linux/fcntl.h
+index f85ed3a5e..d4e44eb9a 100644
+--- a/include/uapi/linux/fcntl.h
++++ b/include/uapi/linux/fcntl.h
+@@ -84,5 +84,11 @@
+ #define AT_NO_AUTOMOUNT		0x800	/* Suppress terminal automount traversal */
+ #define AT_EMPTY_PATH		0x1000	/* Allow empty relative pathname */
+ 
++/* statx() sync flags (backported from Linux 4.11) */
++#define AT_STATX_SYNC_TYPE	0x6000	/* Type of synchronisation required from statx() */
++#define AT_STATX_SYNC_AS_STAT	0x0000	/* - Do whatever stat() does */
++#define AT_STATX_FORCE_SYNC	0x2000	/* - Force the attributes to be sync'd with the server */
++#define AT_STATX_DONT_SYNC	0x4000	/* - Don't sync attributes with the server */
++
+ 
+ #endif /* _UAPI_LINUX_FCNTL_H */
+diff --git a/include/uapi/linux/stat.h b/include/uapi/linux/stat.h
+index 7fec7e36d..ce110b6e0 100644
+--- a/include/uapi/linux/stat.h
++++ b/include/uapi/linux/stat.h
+@@ -1,6 +1,7 @@
+ #ifndef _UAPI_LINUX_STAT_H
+ #define _UAPI_LINUX_STAT_H
+ 
++#include <linux/types.h>
+ 
+ #if defined(__KERNEL__) || !defined(__GLIBC__) || (__GLIBC__ < 2)
+ 
+@@ -42,4 +43,110 @@
+ #endif
+ 
+ 
++/*
++ * Timestamp structure for the timestamps in struct statx.
++ *
++ * tv_sec holds the number of seconds before (negative) or after (positive)
++ * 00:00:00 1st January 1970 UTC.
++ *
++ * tv_nsec holds a number of nanoseconds (0..999,999,999) after the tv_sec time.
++ *
++ * __reserved is held in case we need a yet finer resolution.
++ */
++struct statx_timestamp {
++	__s64	tv_sec;
++	__u32	tv_nsec;
++	__s32	__reserved;
++};
++
++/*
++ * Structures for the extended file attribute retrieval system call
++ * (statx()).
++ *
++ * The caller passes a mask of what they're specifically interested in as a
++ * parameter to statx().  What statx() actually got will be indicated in
++ * st_mask upon return.
++ *
++ * (Backported from Linux 4.11 into this 4.9 tree for the A01 v6 kernel.
++ * Layout and values are identical to 4.11 so musl/glibc statx() works
++ * unchanged.)
++ */
++struct statx {
++	/* 0x00 */
++	__u32	stx_mask;	/* What results were written [uncond] */
++	__u32	stx_blksize;	/* Preferred general I/O size [uncond] */
++	__u64	stx_attributes;	/* Flags conveying information about the file [uncond] */
++
++	/* 0x10 */
++	__u32	stx_nlink;	/* Number of hard links */
++	__u32	stx_uid;	/* User ID of owner */
++	__u32	stx_gid;	/* Group ID of owner */
++	__u16	stx_mode;	/* File mode */
++	__u16	__spare0[1];
++
++	/* 0x20 */
++	__u64	stx_ino;	/* Inode number */
++	__u64	stx_size;	/* File size */
++	__u64	stx_blocks;	/* Number of 512-byte blocks allocated */
++	__u64	stx_attributes_mask; /* Mask to show what's supported in stx_attributes */
++
++	/* 0x40 */
++	struct statx_timestamp	stx_atime;	/* Last access time */
++	struct statx_timestamp	stx_btime;	/* File creation time */
++	struct statx_timestamp	stx_ctime;	/* Last attribute change time */
++	struct statx_timestamp	stx_mtime;	/* Last data modification time */
++
++	/* 0x80 */
++	__u32	stx_rdev_major;	/* Device ID of special file [if bdev/cdev] */
++	__u32	stx_rdev_minor;
++	__u32	stx_dev_major;	/* ID of device containing file [uncond] */
++	__u32	stx_dev_minor;
++
++	/* 0x90 */
++	__u64	stx_mnt_id;	/* Mount ID containing the file [uncond] */
++	__u32	stx_dio_mem_align; /* Memory buffer alignment for direct I/O */
++	__u32	stx_dio_offset_align; /* File offset alignment for direct I/O */
++
++	/* 0xa0 */
++	__u64	__spare3[12];	/* Spare space for future expansion */
++
++	/* 0x100 */
++};
++
++/*
++ * Flags to be stx_mask
++ *
++ * Query request/result mask for statx() and struct statx::stx_mask.
++ *
++ * These bits should be set in the mask argument of statx() to request
++ * particular items when calling statx().
++ */
++#define STATX_TYPE		0x00000001U	/* Want/got stx_mode & S_IFMT */
++#define STATX_MODE		0x00000002U	/* Want/got stx_mode & ~S_IFMT */
++#define STATX_NLINK		0x00000004U	/* Want/got stx_nlink */
++#define STATX_UID		0x00000008U	/* Want/got stx_uid */
++#define STATX_GID		0x00000010U	/* Want/got stx_gid */
++#define STATX_ATIME		0x00000020U	/* Want/got stx_atime */
++#define STATX_MTIME		0x00000040U	/* Want/got stx_mtime */
++#define STATX_CTIME		0x00000080U	/* Want/got stx_ctime */
++#define STATX_INO		0x00000100U	/* Want/got stx_ino */
++#define STATX_SIZE		0x00000200U	/* Want/got stx_size */
++#define STATX_BLOCKS		0x00000400U	/* Want/got stx_blocks */
++#define STATX_BASIC_STATS	0x000007ffU	/* The stuff in the normal stat struct */
++#define STATX_BTIME		0x00000800U	/* Want/got stx_btime */
++#define STATX_MNT_ID		0x00001000U	/* Got stx_mnt_id */
++#define STATX_MNT_ID_UNIQUE	0x00004000U	/* Want/got unique stx_mnt_id */
++#define STATX_ALL		0x00000fffU	/* Deprecated: use BASIC_STATS|BTIME */
++#define STATX__RESERVED		0x80000000U	/* Reserved for future struct statx expansion */
++
++/*
++ * Attributes to be found in stx_attributes and masked in stx_attributes_mask.
++ */
++#define STATX_ATTR_COMPRESSED		0x00000004 /* [I] File is compressed by the fs */
++#define STATX_ATTR_IMMUTABLE		0x00000010 /* [I] File is marked immutable */
++#define STATX_ATTR_APPEND		0x00000020 /* [I] File is append-only */
++#define STATX_ATTR_NODUMP		0x00000040 /* [I] File is not to be dumped */
++#define STATX_ATTR_ENCRYPTED		0x00000800 /* [I] File requires key to decrypt in fs */
++#define STATX_ATTR_AUTOMOUNT		0x00001000 /* Dir: Automount trigger */
++
+ #endif /* _UAPI_LINUX_STAT_H */
+diff --git a/kernel/Makefile b/kernel/Makefile
+index c134317c4..95545a2e0 100644
+--- a/kernel/Makefile
++++ b/kernel/Makefile
+@@ -125,7 +125,10 @@ $(obj)/configs.o: $(obj)/config_data.h
+ # config_data.h contains the same information as ikconfig.h but gzipped.
+ # Info from config_data can be extracted from /proc/config*
+ targets += config_data.gz
+-$(obj)/config_data.gz: arch/arm64/configs/samsung/a01q_eur_open_defconfig FORCE
++# v2 fix: was hardcoded to arch/arm64/configs/samsung/a01q_eur_open_defconfig,
++# so /proc/config.gz showed the stock config even though the build used .config.
++# Use the real config so IKCONFIG matches the built kernel.
++$(obj)/config_data.gz: $(KCONFIG_CONFIG) FORCE
+ 	$(call if_changed,gzip)
+ 
+       filechk_ikconfiggz = (echo "static const char kernel_config_data[] __used = MAGIC_START"; cat $< | scripts/basic/bin2c; echo "MAGIC_END;")
+diff --git a/security/selinux/hooks.c b/security/selinux/hooks.c
+index ef5918003..2256aa02b 100644
+--- a/security/selinux/hooks.c
++++ b/security/selinux/hooks.c
+@@ -220,7 +220,7 @@ static inline u32 cred_sid(const struct cred *cred)
+ {
+ 	const struct task_security_struct *tsec;
+ 
+-	tsec = cred->security;
++	tsec = selinux_cred(cred);
+ 	return tsec->sid;
+ }
+ 
+@@ -242,7 +242,7 @@ static inline u32 task_sid(const struct task_struct *task)
+  */
+ static inline u32 current_sid(void)
+ {
+-	const struct task_security_struct *tsec = current_security();
++	const struct task_security_struct *tsec = selinux_cred(current_cred());
+ 
+ 	return tsec->sid;
+ }
+@@ -282,7 +282,7 @@ static int __inode_security_revalidate(struct inode *inode,
+ 				       struct dentry *opt_dentry,
+ 				       bool may_sleep)
+ {
+-	struct inode_security_struct *isec = inode->i_security;
++	struct inode_security_struct *isec = selinux_inode(inode);
+ 
+ 	might_sleep_if(may_sleep);
+ 
+@@ -302,7 +302,7 @@ static int __inode_security_revalidate(struct inode *inode,
+ 
+ static struct inode_security_struct *inode_security_novalidate(struct inode *inode)
+ {
+-	return inode->i_security;
++	return selinux_inode(inode);
+ }
+ 
+ static struct inode_security_struct *inode_security_rcu(struct inode *inode, bool rcu)
+@@ -312,7 +312,7 @@ static struct inode_security_struct *inode_security_rcu(struct inode *inode, boo
+ 	error = __inode_security_revalidate(inode, NULL, !rcu);
+ 	if (error)
+ 		return ERR_PTR(error);
+-	return inode->i_security;
++	return selinux_inode(inode);
+ }
+ 
+ /*
+@@ -321,14 +321,14 @@ static struct inode_security_struct *inode_security_rcu(struct inode *inode, boo
+ static struct inode_security_struct *inode_security(struct inode *inode)
+ {
+ 	__inode_security_revalidate(inode, NULL, true);
+-	return inode->i_security;
++	return selinux_inode(inode);
+ }
+ 
+ static struct inode_security_struct *backing_inode_security_novalidate(struct dentry *dentry)
+ {
+ 	struct inode *inode = d_backing_inode(dentry);
+ 
+-	return inode->i_security;
++	return selinux_inode(inode);
+ }
+ 
+ /*
+@@ -339,7 +339,7 @@ static struct inode_security_struct *backing_inode_security(struct dentry *dentr
+ 	struct inode *inode = d_backing_inode(dentry);
+ 
+ 	__inode_security_revalidate(inode, dentry, true);
+-	return inode->i_security;
++	return selinux_inode(inode);
+ }
+ 
+ static void inode_free_rcu(struct rcu_head *head)
+@@ -352,7 +352,7 @@ static void inode_free_rcu(struct rcu_head *head)
+ 
+ static void inode_free_security(struct inode *inode)
+ {
+-	struct inode_security_struct *isec = inode->i_security;
++	struct inode_security_struct *isec = selinux_inode(inode);
+ 	struct superblock_security_struct *sbsec = inode->i_sb->s_security;
+ 
+ 	/*
+@@ -465,7 +465,7 @@ static int may_context_mount_sb_relabel(u32 sid,
+ 			struct superblock_security_struct *sbsec,
+ 			const struct cred *cred)
+ {
+-	const struct task_security_struct *tsec = cred->security;
++	const struct task_security_struct *tsec = selinux_cred(cred);
+ 	int rc;
+ 
+ 	rc = avc_has_perm(tsec->sid, sbsec->sid, SECCLASS_FILESYSTEM,
+@@ -482,7 +482,7 @@ static int may_context_mount_inode_relabel(u32 sid,
+ 			struct superblock_security_struct *sbsec,
+ 			const struct cred *cred)
+ {
+-	const struct task_security_struct *tsec = cred->security;
++	const struct task_security_struct *tsec = selinux_cred(cred);
+ 	int rc;
+ 	rc = avc_has_perm(tsec->sid, sbsec->sid, SECCLASS_FILESYSTEM,
+ 			  FILESYSTEM__RELABELFROM, NULL);
+@@ -1417,7 +1417,7 @@ static int selinux_genfs_get_sid(struct dentry *dentry,
+ static int inode_doinit_with_dentry(struct inode *inode, struct dentry *opt_dentry)
+ {
+ 	struct superblock_security_struct *sbsec = NULL;
+-	struct inode_security_struct *isec = inode->i_security;
++	struct inode_security_struct *isec = selinux_inode(inode);
+ 	u32 sid;
+ 	struct dentry *dentry;
+ #define INITCONTEXTLEN 255
+@@ -1750,7 +1750,7 @@ static int inode_has_perm(const struct cred *cred,
+ 		return 0;
+ 
+ 	sid = cred_sid(cred);
+-	isec = inode->i_security;
++	isec = selinux_inode(inode);
+ 
+ 	return avc_has_perm(sid, isec->sid, isec->sclass, perms, adp);
+ }
+@@ -1879,7 +1879,7 @@ static int may_create(struct inode *dir,
+ 		      struct dentry *dentry,
+ 		      u16 tclass)
+ {
+-	const struct task_security_struct *tsec = current_security();
++	const struct task_security_struct *tsec = selinux_cred(current_cred());
+ 	struct inode_security_struct *dsec;
+ 	struct superblock_security_struct *sbsec;
+ 	u32 sid, newsid;
+@@ -1900,7 +1900,7 @@ static int may_create(struct inode *dir,
+ 	if (rc)
+ 		return rc;
+ 
+-	rc = selinux_determine_inode_label(current_security(), dir,
++	rc = selinux_determine_inode_label(selinux_cred(current_cred()), dir,
+ 					   &dentry->d_name, tclass, &newsid);
+ 	if (rc)
+ 		return rc;
+@@ -2376,8 +2376,8 @@ static int selinux_bprm_set_creds(struct linux_binprm *bprm)
+ 	if (bprm->cred_prepared)
+ 		return 0;
+ 
+-	old_tsec = current_security();
+-	new_tsec = bprm->cred->security;
++	old_tsec = selinux_cred(current_cred());
++	new_tsec = selinux_cred(bprm->cred);
+ 	isec = inode_security(inode);
+ 
+ 	/* Default to the current task SID. */
+@@ -2467,7 +2467,7 @@ static int selinux_bprm_set_creds(struct linux_binprm *bprm)
+ 
+ static int selinux_bprm_secureexec(struct linux_binprm *bprm)
+ {
+-	const struct task_security_struct *tsec = current_security();
++	const struct task_security_struct *tsec = selinux_cred(current_cred());
+ 	u32 sid, osid;
+ 	int atsecure = 0;
+ 
+@@ -2549,7 +2549,7 @@ static void selinux_bprm_committing_creds(struct linux_binprm *bprm)
+ 	struct rlimit *rlim, *initrlim;
+ 	int rc, i;
+ 
+-	new_tsec = bprm->cred->security;
++	new_tsec = selinux_cred(bprm->cred);
+ 	if (new_tsec->sid == new_tsec->osid)
+ 		return;
+ 
+@@ -2590,7 +2590,7 @@ static void selinux_bprm_committing_creds(struct linux_binprm *bprm)
+  */
+ static void selinux_bprm_committed_creds(struct linux_binprm *bprm)
+ {
+-	const struct task_security_struct *tsec = current_security();
++	const struct task_security_struct *tsec = selinux_cred(current_cred());
+ 	struct itimerval itimer;
+ 	u32 osid, sid;
+ 	int rc, i;
+@@ -2899,7 +2899,7 @@ static int selinux_dentry_init_security(struct dentry *dentry, int mode,
+ 	u32 newsid;
+ 	int rc;
+ 
+-	rc = selinux_determine_inode_label(current_security(),
++	rc = selinux_determine_inode_label(selinux_cred(current_cred()),
+ 					   d_inode(dentry->d_parent), name,
+ 					   inode_mode_to_security_class(mode),
+ 					   &newsid);
+@@ -2918,14 +2918,14 @@ static int selinux_dentry_create_files_as(struct dentry *dentry, int mode,
+ 	int rc;
+ 	struct task_security_struct *tsec;
+ 
+-	rc = selinux_determine_inode_label(old->security,
++	rc = selinux_determine_inode_label(selinux_cred(old),
+ 					   d_inode(dentry->d_parent), name,
+ 					   inode_mode_to_security_class(mode),
+ 					   &newsid);
+ 	if (rc)
+ 		return rc;
+ 
+-	tsec = new->security;
++	tsec = selinux_cred(new);
+ 	tsec->create_sid = newsid;
+ 	return 0;
+ }
+@@ -2935,7 +2935,7 @@ static int selinux_inode_init_security(struct inode *inode, struct inode *dir,
+ 				       const char **name,
+ 				       void **value, size_t *len)
+ {
+-	const struct task_security_struct *tsec = current_security();
++	const struct task_security_struct *tsec = selinux_cred(current_cred());
+ 	struct superblock_security_struct *sbsec;
+ 	u32 sid, newsid, clen;
+ 	int rc;
+@@ -2946,7 +2946,7 @@ static int selinux_inode_init_security(struct inode *inode, struct inode *dir,
+ 	sid = tsec->sid;
+ 	newsid = tsec->create_sid;
+ 
+-	rc = selinux_determine_inode_label(current_security(),
++	rc = selinux_determine_inode_label(selinux_cred(current_cred()),
+ 		dir, qstr,
+ 		inode_mode_to_security_class(inode->i_mode),
+ 		&newsid);
+@@ -2955,7 +2955,7 @@ static int selinux_inode_init_security(struct inode *inode, struct inode *dir,
+ 
+ 	/* Possibly defer initialization to selinux_complete_init. */
+ 	if (sbsec->flags & SE_SBINITIALIZED) {
+-		struct inode_security_struct *isec = inode->i_security;
++		struct inode_security_struct *isec = selinux_inode(inode);
+ 		isec->sclass = inode_mode_to_security_class(inode->i_mode);
+ 		isec->sid = newsid;
+ 		isec->initialized = LABEL_INITIALIZED;
+@@ -3053,7 +3053,7 @@ static noinline int audit_inode_permission(struct inode *inode,
+ 					   unsigned flags)
+ {
+ 	struct common_audit_data ad;
+-	struct inode_security_struct *isec = inode->i_security;
++	struct inode_security_struct *isec = selinux_inode(inode);
+ 	int rc;
+ 
+ 	ad.type = LSM_AUDIT_DATA_INODE;
+@@ -3395,7 +3395,7 @@ static int selinux_inode_copy_up(struct dentry *src, struct cred **new)
+ 			return -ENOMEM;
+ 	}
+ 
+-	tsec = new_creds->security;
++	tsec = selinux_cred(new_creds);
+ 	/* Get label from overlay inode and set it in create_sid */
+ 	selinux_inode_getsecid(d_inode(src), &sid);
+ 	tsec->create_sid = sid;
+@@ -3787,7 +3787,7 @@ static int selinux_cred_alloc_blank(struct cred *cred, gfp_t gfp)
+  */
+ static void selinux_cred_free(struct cred *cred)
+ {
+-	struct task_security_struct *tsec = cred->security;
++	struct task_security_struct *tsec = selinux_cred(cred);
+ 
+ 	/*
+ 	 * cred->security == NULL if security_cred_alloc_blank() or
+@@ -3807,7 +3807,7 @@ static int selinux_cred_prepare(struct cred *new, const struct cred *old,
+ 	const struct task_security_struct *old_tsec;
+ 	struct task_security_struct *tsec;
+ 
+-	old_tsec = old->security;
++	old_tsec = selinux_cred(old);
+ 
+ 	tsec = kmemdup(old_tsec, sizeof(struct task_security_struct), gfp);
+ 	if (!tsec)
+@@ -3822,8 +3822,8 @@ static int selinux_cred_prepare(struct cred *new, const struct cred *old,
+  */
+ static void selinux_cred_transfer(struct cred *new, const struct cred *old)
+ {
+-	const struct task_security_struct *old_tsec = old->security;
+-	struct task_security_struct *tsec = new->security;
++	const struct task_security_struct *old_tsec = selinux_cred(old);
++	struct task_security_struct *tsec = selinux_cred(new);
+ 
+ 	*tsec = *old_tsec;
+ }
+@@ -3834,7 +3834,7 @@ static void selinux_cred_transfer(struct cred *new, const struct cred *old)
+  */
+ static int selinux_kernel_act_as(struct cred *new, u32 secid)
+ {
+-	struct task_security_struct *tsec = new->security;
++	struct task_security_struct *tsec = selinux_cred(new);
+ 	u32 sid = current_sid();
+ 	int ret;
+ 
+@@ -3858,7 +3858,7 @@ static int selinux_kernel_act_as(struct cred *new, u32 secid)
+ static int selinux_kernel_create_files_as(struct cred *new, struct inode *inode)
+ {
+ 	struct inode_security_struct *isec = inode_security(inode);
+-	struct task_security_struct *tsec = new->security;
++	struct task_security_struct *tsec = selinux_cred(new);
+ 	u32 sid = current_sid();
+ 	int ret;
+ 
+@@ -4023,7 +4023,7 @@ static int selinux_task_wait(struct task_struct *p)
+ static void selinux_task_to_inode(struct task_struct *p,
+ 				  struct inode *inode)
+ {
+-	struct inode_security_struct *isec = inode->i_security;
++	struct inode_security_struct *isec = selinux_inode(inode);
+ 	u32 sid = task_sid(p);
+ 
+ 	isec->sid = sid;
+@@ -4324,7 +4324,7 @@ static int sock_has_perm(struct task_struct *task, struct sock *sk, u32 perms)
+ static int selinux_socket_create(int family, int type,
+ 				 int protocol, int kern)
+ {
+-	const struct task_security_struct *tsec = current_security();
++	const struct task_security_struct *tsec = selinux_cred(current_cred());
+ 	u32 newsid;
+ 	u16 secclass;
+ 	int rc;
+@@ -4343,7 +4343,7 @@ static int selinux_socket_create(int family, int type,
+ static int selinux_socket_post_create(struct socket *sock, int family,
+ 				      int type, int protocol, int kern)
+ {
+-	const struct task_security_struct *tsec = current_security();
++	const struct task_security_struct *tsec = selinux_cred(current_cred());
+ 	struct inode_security_struct *isec = inode_security_novalidate(SOCK_INODE(sock));
+ 	struct sk_security_struct *sksec;
+ 	int err = 0;
+@@ -4959,7 +4959,7 @@ static int selinux_secmark_relabel_packet(u32 sid)
+ 	const struct task_security_struct *__tsec;
+ 	u32 tsid;
+ 
+-	__tsec = current_security();
++	__tsec = selinux_cred(current_cred());
+ 	tsid = __tsec->sid;
+ 
+ 	return avc_has_perm(tsid, sid, SECCLASS_PACKET, PACKET__RELABELTO, NULL);
+@@ -5892,7 +5892,7 @@ static int selinux_getprocattr(struct task_struct *p,
+ 	}
+ 
+ 	rcu_read_lock();
+-	__tsec = __task_cred(p)->security;
++	__tsec = selinux_cred(__task_cred(p));
+ 
+ 	if (!strcmp(name, "current"))
+ 		sid = __tsec->sid;
+@@ -6000,7 +6000,7 @@ static int selinux_setprocattr(struct task_struct *p,
+ 	   operation.  See selinux_bprm_set_creds for the execve
+ 	   checks and may_create for the file creation checks. The
+ 	   operation will then fail if the context is not permitted. */
+-	tsec = new->security;
++	tsec = selinux_cred(new);
+ 	if (!strcmp(name, "exec")) {
+ 		tsec->exec_sid = sid;
+ 	} else if (!strcmp(name, "fscreate")) {
+@@ -6077,7 +6077,7 @@ static void selinux_release_secctx(char *secdata, u32 seclen)
+ 
+ static void selinux_inode_invalidate_secctx(struct inode *inode)
+ {
+-	struct inode_security_struct *isec = inode->i_security;
++	struct inode_security_struct *isec = selinux_inode(inode);
+ 
+ 	mutex_lock(&isec->lock);
+ 	isec->initialized = LABEL_INVALID;
+@@ -6125,7 +6125,7 @@ static int selinux_key_alloc(struct key *k, const struct cred *cred,
+ 	if (!ksec)
+ 		return -ENOMEM;
+ 
+-	tsec = cred->security;
++	tsec = selinux_cred(cred);
+ 	if (tsec->keycreate_sid)
+ 		ksec->sid = tsec->keycreate_sid;
+ 	else
+diff --git a/security/selinux/include/objsec.h b/security/selinux/include/objsec.h
+index 60cdcf44d..54b5eb922 100644
+--- a/security/selinux/include/objsec.h
++++ b/security/selinux/include/objsec.h
+@@ -137,4 +137,15 @@ struct bpf_security_struct {
+ 
+ extern unsigned int selinux_checkreqprot;
+ 
++static inline struct inode_security_struct *selinux_inode(
++						const struct inode *inode)
++{
++	return inode->i_security;
++}
++
++static inline struct task_security_struct *selinux_cred(const struct cred *cred)
++{
++	return cred->security;
++}
++
+ #endif /* _SELINUX_OBJSEC_H_ */
+diff --git a/security/selinux/selinuxfs.c b/security/selinux/selinuxfs.c
+index ca71aac85..482c1dce8 100644
+--- a/security/selinux/selinuxfs.c
++++ b/security/selinux/selinuxfs.c
+@@ -1314,7 +1314,7 @@ static int sel_make_bools(void)
+ 		if (len >= PAGE_SIZE)
+ 			goto out;
+ 
+-		isec = (struct inode_security_struct *)inode->i_security;
++		isec = selinux_inode(inode);
+ 		ret = security_genfs_sid("selinuxfs", page, SECCLASS_FILE, &sid);
+ 		if (ret)
+ 			goto out;
+@@ -1850,7 +1850,7 @@ static int sel_fill_super(struct super_block *sb, void *data, int silent)
+ 		goto err;
+ 
+ 	inode->i_ino = ++sel_last_ino;
+-	isec = (struct inode_security_struct *)inode->i_security;
++	isec = selinux_inode(inode);
+ 	isec->sid = SECINITSID_DEVNULL;
+ 	isec->sclass = SECCLASS_CHR_FILE;
+ 	isec->initialized = 1;
+diff --git a/security/selinux/xfrm.c b/security/selinux/xfrm.c
+index 56e354fcd..789d07bd9 100644
+--- a/security/selinux/xfrm.c
++++ b/security/selinux/xfrm.c
+@@ -79,7 +79,7 @@ static int selinux_xfrm_alloc_user(struct xfrm_sec_ctx **ctxp,
+ 				   gfp_t gfp)
+ {
+ 	int rc;
+-	const struct task_security_struct *tsec = current_security();
++	const struct task_security_struct *tsec = selinux_cred(current_cred());
+ 	struct xfrm_sec_ctx *ctx = NULL;
+ 	u32 str_len;
+ 
+@@ -136,7 +136,7 @@ static void selinux_xfrm_free(struct xfrm_sec_ctx *ctx)
+  */
+ static int selinux_xfrm_delete(struct xfrm_sec_ctx *ctx)
+ {
+-	const struct task_security_struct *tsec = current_security();
++	const struct task_security_struct *tsec = selinux_cred(current_cred());
+ 
+ 	if (!ctx)
+ 		return 0;

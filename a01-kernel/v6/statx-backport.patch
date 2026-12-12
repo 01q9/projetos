@@ -1,0 +1,468 @@
+diff --git a/arch/arm64/include/asm/unistd32.h b/arch/arm64/include/asm/unistd32.h
+index 491a1914e..2b53aae61 100644
+--- a/arch/arm64/include/asm/unistd32.h
++++ b/arch/arm64/include/asm/unistd32.h
+@@ -809,6 +809,8 @@ __SYSCALL(__NR_copy_file_range, sys_copy_file_range)
+ __SYSCALL(__NR_preadv2, compat_sys_preadv2)
+ #define __NR_pwritev2 393
+ __SYSCALL(__NR_pwritev2, compat_sys_pwritev2)
++#define __NR_statx 397
++__SYSCALL(__NR_statx, sys_statx)
+ #define __NR_pidfd_send_signal 424
+ __SYSCALL(__NR_pidfd_send_signal, sys_pidfd_send_signal)
+ #define __NR_pidfd_open 434
+diff --git a/fs/ext4/inode.c b/fs/ext4/inode.c
+index ed027f5ae..f8a9702a8 100644
+--- a/fs/ext4/inode.c
++++ b/fs/ext4/inode.c
+@@ -5421,6 +5421,10 @@ int ext4_getattr(struct vfsmount *mnt, struct dentry *dentry,
+ 	inode = d_inode(dentry);
+ 	generic_fillattr(inode, stat);
+ 
++	/* statx() backport: ext4 stores the creation time in i_crtime. */
++	stat->btime = EXT4_I(inode)->i_crtime;
++	stat->result_mask |= STATX_BTIME;
++
+ 	/*
+ 	 * If there is inline data in the inode, the inode will normally not
+ 	 * have data blocks allocated (it may have an external xattr block).
+diff --git a/fs/f2fs/file.c b/fs/f2fs/file.c
+index f5d470068..4bc65d392 100644
+--- a/fs/f2fs/file.c
++++ b/fs/f2fs/file.c
+@@ -731,11 +731,12 @@ int f2fs_getattr(struct vfsmount *mnt,
+ 			struct dentry *dentry, struct kstat *stat)
+ {
+ 	struct inode *inode = d_inode(dentry);
+-#if 0
+ 	struct f2fs_inode_info *fi = F2FS_I(inode);
+ 	struct f2fs_inode *ri;
+ 	unsigned int flags;
+ 
++	/* statx() backport: this block existed in the tree but was #if 0'd
++	 * because struct kstat had no btime/result_mask fields yet. */
+ 	if (f2fs_has_extra_attr(inode) &&
+ 			f2fs_sb_has_inode_crtime(F2FS_I_SB(inode)) &&
+ 			F2FS_FITS_IN_INODE(ri, fi->i_extra_isize, i_crtime)) {
+@@ -758,7 +759,7 @@ int f2fs_getattr(struct vfsmount *mnt,
+ 				  STATX_ATTR_ENCRYPTED |
+ 				  STATX_ATTR_IMMUTABLE |
+ 				  STATX_ATTR_NODUMP);
+-#endif
++
+ 	generic_fillattr(inode, stat);
+ 
+ 	/* we need to show initial sectors used for inline_data/dentries */
+diff --git a/fs/stat.c b/fs/stat.c
+index 068fdbcc9..d3f9a256a 100644
+--- a/fs/stat.c
++++ b/fs/stat.c
+@@ -33,6 +33,16 @@ void generic_fillattr(struct inode *inode, struct kstat *stat)
+ 	stat->ctime = inode->i_ctime;
+ 	stat->blksize = i_blocksize(inode);
+ 	stat->blocks = inode->i_blocks;
++
++	/* statx() backport from Linux 4.11: the basic stats are always
++	 * available from the inode itself. */
++	stat->result_mask |= STATX_BASIC_STATS;
++
++	if (IS_NOATIME(inode))
++		stat->result_mask &= ~STATX_ATIME;
++
++	if (IS_AUTOMOUNT(inode))
++		stat->attributes |= STATX_ATTR_AUTOMOUNT;
+ }
+ 
+ EXPORT_SYMBOL(generic_fillattr);
+@@ -53,6 +63,10 @@ int vfs_getattr_nosec(struct path *path, struct kstat *stat)
+ {
+ 	struct inode *inode = d_backing_inode(path->dentry);
+ 
++	/* As in Linux 4.11: zero the result first so the statx() fields
++	 * (result_mask/attributes/btime) are never stack garbage. */
++	memset(stat, 0, sizeof(*stat));
++
+ 	if (inode->i_op->getattr)
+ 		return inode->i_op->getattr(path->mnt, path->dentry, stat);
+ 
+@@ -130,6 +144,92 @@ int vfs_lstat(const char __user *name, struct kstat *stat)
+ }
+ EXPORT_SYMBOL(vfs_lstat);
+ 
++/*
++ * statx() backport from Linux 4.11, adapted to this 4.9 tree.
++ *
++ * Differences vs 4.11 (deliberate, minimal-port choices):
++ * - vfs_getattr() and the inode ->getattr() op keep their 4.9 signatures
++ *   (no request_mask/query_flags). The full 4.11 port changes those
++ *   signatures and touches every filesystem's getattr; that churn is
++ *   out of scope and would risk WiFi/KSU behaviour. The query flags are
++ *   validated (AT_STATX_SYNC_TYPE) but sync mode is a no-op here: all
++ *   filesystems on this device are local, so there is nothing to sync
++ *   with a server.
++ * - 4.9 has no birth time in the VFS. ext4/f2fs fill a real btime from
++ *   their on-disk crtime in their own getattr (see fs/ext4/inode.c and
++ *   fs/f2fs/file.c); for every other filesystem vfs_statx() below falls
++ *   back to btime = ctime and sets STATX_BTIME, so callers that require
++ *   the bit (e.g. glib/OSTree, which fail with ENODATA otherwise) see a
++ *   complete mask. The btime value on non-ext4/f2fs files is therefore
++ *   an approximation, not the real creation time.
++ */
++int vfs_statx_fd(unsigned int fd, struct kstat *stat,
++		 u32 request_mask, unsigned int query_flags)
++{
++	struct fd f;
++	int error = -EBADF;
++
++	(void)request_mask;
++
++	if (query_flags & ~KSTAT_QUERY_FLAGS)
++		return -EINVAL;
++
++	f = fdget_raw(fd);
++	if (f.file) {
++		error = vfs_getattr(&f.file->f_path, stat);
++		fdput(f);
++	}
++	return error;
++}
++EXPORT_SYMBOL(vfs_statx_fd);
++
++int vfs_statx(int dfd, const char __user *filename, int flags,
++	      struct kstat *stat, u32 request_mask)
++{
++	struct path path;
++	int error = -EINVAL;
++	unsigned int lookup_flags = LOOKUP_FOLLOW | LOOKUP_AUTOMOUNT;
++
++	(void)request_mask;
++
++	if ((flags & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT |
++		       AT_EMPTY_PATH | KSTAT_QUERY_FLAGS)) != 0)
++		return -EINVAL;
++
++	if (flags & AT_SYMLINK_NOFOLLOW)
++		lookup_flags &= ~LOOKUP_FOLLOW;
++	if (flags & AT_NO_AUTOMOUNT)
++		lookup_flags &= ~LOOKUP_AUTOMOUNT;
++	if (flags & AT_EMPTY_PATH)
++		lookup_flags |= LOOKUP_EMPTY;
++
++retry:
++	error = user_path_at(dfd, filename, lookup_flags, &path);
++	if (error)
++		goto out;
++
++	error = vfs_getattr(&path, stat);
++	path_put(&path);
++	if (retry_estale(error, lookup_flags)) {
++		lookup_flags |= LOOKUP_REVAL;
++		goto retry;
++	}
++out:
++	if (!error) {
++		/* vfs_getattr() always fills the basic stats on success. */
++		if (!(stat->result_mask & STATX_BASIC_STATS))
++			stat->result_mask |= STATX_BASIC_STATS;
++		/* No real btime from this filesystem: approximate with
++		 * ctime so STATX_BTIME is always reported (see above). */
++		if (!(stat->result_mask & STATX_BTIME)) {
++			stat->btime = stat->ctime;
++			stat->result_mask |= STATX_BTIME;
++		}
++	}
++	return error;
++}
++EXPORT_SYMBOL(vfs_statx);
++
+ 
+ #ifdef __ARCH_WANT_OLD_STAT
+ 
+@@ -443,6 +543,73 @@ SYSCALL_DEFINE4(fstatat64, int, dfd, const char __user *, filename,
+ }
+ #endif /* __ARCH_WANT_STAT64 || __ARCH_WANT_COMPAT_STAT64 */
+ 
++static noinline_for_stack int
++cp_statx(const struct kstat *stat, struct statx __user *buffer)
++{
++	struct statx tmp;
++
++	memset(&tmp, 0, sizeof(tmp));
++
++	tmp.stx_mask = stat->result_mask;
++	tmp.stx_blksize = stat->blksize;
++	tmp.stx_attributes = stat->attributes;
++	tmp.stx_nlink = stat->nlink;
++	tmp.stx_uid = from_kuid_munged(current_user_ns(), stat->uid);
++	tmp.stx_gid = from_kgid_munged(current_user_ns(), stat->gid);
++	tmp.stx_mode = stat->mode;
++	tmp.stx_ino = stat->ino;
++	tmp.stx_size = stat->size;
++	tmp.stx_blocks = stat->blocks;
++	tmp.stx_attributes_mask = stat->attributes_mask;
++	tmp.stx_atime.tv_sec = stat->atime.tv_sec;
++	tmp.stx_atime.tv_nsec = stat->atime.tv_nsec;
++	tmp.stx_btime.tv_sec = stat->btime.tv_sec;
++	tmp.stx_btime.tv_nsec = stat->btime.tv_nsec;
++	tmp.stx_ctime.tv_sec = stat->ctime.tv_sec;
++	tmp.stx_ctime.tv_nsec = stat->ctime.tv_nsec;
++	tmp.stx_mtime.tv_sec = stat->mtime.tv_sec;
++	tmp.stx_mtime.tv_nsec = stat->mtime.tv_nsec;
++	tmp.stx_rdev_major = MAJOR(stat->rdev);
++	tmp.stx_rdev_minor = MINOR(stat->rdev);
++	tmp.stx_dev_major = MAJOR(stat->dev);
++	tmp.stx_dev_minor = MINOR(stat->dev);
++
++	return copy_to_user(buffer, &tmp, sizeof(tmp)) ? -EFAULT : 0;
++}
++
++/**
++ * sys_statx - System call to get enhanced stats (backported from Linux 4.11)
++ *
++ * @dfd: Base directory to pathwalk from *or* fd to stat.
++ * @filename: File to stat or "" with AT_EMPTY_PATH
++ * @flags: AT_* flags to control pathwalk.
++ * @mask: Parts of statx struct actually required.
++ * @buffer: Result buffer.
++ *
++ * Note that fstat() can be emulated by setting dfd to the fd of interest,
++ * supplying "" as the filename and setting AT_EMPTY_PATH in the flags.
++ */
++SYSCALL_DEFINE5(statx,
++		int, dfd, const char __user *, filename, unsigned, flags,
++		unsigned int, mask,
++		struct statx __user *, buffer)
++{
++	struct kstat stat;
++	int error;
++
++	if (mask & STATX__RESERVED)
++		return -EINVAL;
++
++	if ((flags & AT_STATX_SYNC_TYPE) == AT_STATX_SYNC_TYPE)
++		return -EINVAL;
++
++	error = vfs_statx(dfd, filename, flags, &stat, mask);
++	if (error)
++		return error;
++
++	return cp_statx(&stat, buffer);
++}
++
+ /* Caller is here responsible for sufficient locking (ie. inode->i_lock) */
+ void __inode_add_bytes(struct inode *inode, loff_t bytes)
+ {
+diff --git a/include/linux/fs.h b/include/linux/fs.h
+index f14ce35ef..14bf9e2f0 100644
+--- a/include/linux/fs.h
++++ b/include/linux/fs.h
+@@ -3001,6 +3001,8 @@ extern int vfs_stat(const char __user *, struct kstat *);
+ extern int vfs_lstat(const char __user *, struct kstat *);
+ extern int vfs_fstat(unsigned int, struct kstat *);
+ extern int vfs_fstatat(int , const char __user *, struct kstat *, int);
++extern int vfs_statx(int dfd, const char __user *, int, struct kstat *, u32);
++extern int vfs_statx_fd(unsigned int, struct kstat *, u32, unsigned int);
+ extern const char *vfs_get_link(struct dentry *, struct delayed_call *);
+ 
+ extern int __generic_block_fiemap(struct inode *inode,
+diff --git a/include/linux/stat.h b/include/linux/stat.h
+index 075cb0c7e..3da02795d 100644
+--- a/include/linux/stat.h
++++ b/include/linux/stat.h
+@@ -18,6 +18,8 @@
+ #include <linux/time.h>
+ #include <linux/uidgid.h>
+ 
++#define KSTAT_QUERY_FLAGS (AT_STATX_SYNC_TYPE)
++
+ struct kstat {
+ 	u64		ino;
+ 	dev_t		dev;
+@@ -32,6 +34,20 @@ struct kstat {
+ 	struct timespec	ctime;
+ 	unsigned long	blksize;
+ 	unsigned long long	blocks;
++
++	/* statx() backport from Linux 4.11 (appended; 4.9 field order kept) */
++	u32		result_mask;	/* What fields the user got */
++	u64		attributes;
++	u64		attributes_mask;
++	struct timespec	btime;		/* File creation time */
++
++#define KSTAT_ATTR_FS_IOC_FLAGS				\
++	(STATX_ATTR_COMPRESSED |			\
++	 STATX_ATTR_IMMUTABLE |				\
++	 STATX_ATTR_APPEND |				\
++	 STATX_ATTR_NODUMP |				\
++	 STATX_ATTR_ENCRYPTED				\
++	 )/* Attrs corresponding to FS_*_FL flags */
+ };
+ 
+ #endif
+diff --git a/include/linux/syscalls.h b/include/linux/syscalls.h
+index 06c3550db..b2e96f1cb 100644
+--- a/include/linux/syscalls.h
++++ b/include/linux/syscalls.h
+@@ -46,6 +46,7 @@ struct shmid_ds;
+ struct sockaddr;
+ struct stat;
+ struct stat64;
++struct statx;
+ struct statfs;
+ struct statfs64;
+ struct __sysctl_args;
+@@ -801,6 +802,9 @@ asmlinkage long sys_openat(int dfd, const char __user *filename, int flags,
+ 			   umode_t mode);
+ asmlinkage long sys_newfstatat(int dfd, const char __user *filename,
+ 			       struct stat __user *statbuf, int flag);
++asmlinkage long sys_statx(int dfd, const char __user *filename,
++			  unsigned int flags, unsigned int mask,
++			  struct statx __user *buffer);
+ asmlinkage long sys_readlinkat(int dfd, const char __user *path, char __user *buf,
+ 			       int bufsiz);
+ asmlinkage long sys_utimensat(int dfd, const char __user *filename,
+diff --git a/include/uapi/asm-generic/unistd.h b/include/uapi/asm-generic/unistd.h
+index 9fb4a5707..f6ad07f98 100644
+--- a/include/uapi/asm-generic/unistd.h
++++ b/include/uapi/asm-generic/unistd.h
+@@ -730,6 +730,8 @@ __SYSCALL(__NR_pkey_mprotect, sys_pkey_mprotect)
+ __SYSCALL(__NR_pkey_alloc,    sys_pkey_alloc)
+ #define __NR_pkey_free 290
+ __SYSCALL(__NR_pkey_free,     sys_pkey_free)
++#define __NR_statx 291
++__SYSCALL(__NR_statx,     sys_statx)
+ #define __NR_pidfd_send_signal 424
+ __SYSCALL(__NR_pidfd_send_signal, sys_pidfd_send_signal)
+ #define __NR_pidfd_open 434
+diff --git a/include/uapi/linux/fcntl.h b/include/uapi/linux/fcntl.h
+index f85ed3a5e..d4e44eb9a 100644
+--- a/include/uapi/linux/fcntl.h
++++ b/include/uapi/linux/fcntl.h
+@@ -84,5 +84,11 @@
+ #define AT_NO_AUTOMOUNT		0x800	/* Suppress terminal automount traversal */
+ #define AT_EMPTY_PATH		0x1000	/* Allow empty relative pathname */
+ 
++/* statx() sync flags (backported from Linux 4.11) */
++#define AT_STATX_SYNC_TYPE	0x6000	/* Type of synchronisation required from statx() */
++#define AT_STATX_SYNC_AS_STAT	0x0000	/* - Do whatever stat() does */
++#define AT_STATX_FORCE_SYNC	0x2000	/* - Force the attributes to be sync'd with the server */
++#define AT_STATX_DONT_SYNC	0x4000	/* - Don't sync attributes with the server */
++
+ 
+ #endif /* _UAPI_LINUX_FCNTL_H */
+diff --git a/include/uapi/linux/stat.h b/include/uapi/linux/stat.h
+index 7fec7e36d..2d76e54e0 100644
+--- a/include/uapi/linux/stat.h
++++ b/include/uapi/linux/stat.h
+@@ -1,6 +1,7 @@
+ #ifndef _UAPI_LINUX_STAT_H
+ #define _UAPI_LINUX_STAT_H
+ 
++#include <linux/types.h>
+ 
+ #if defined(__KERNEL__) || !defined(__GLIBC__) || (__GLIBC__ < 2)
+ 
+@@ -42,4 +43,103 @@
+ #endif
+ 
+ 
++/*
++ * Timestamp structure for the timestamps in struct statx.
++ *
++ * tv_sec holds the number of seconds before (negative) or after (positive)
++ * 00:00:00 1st January 1970 UTC.
++ *
++ * tv_nsec holds a number of nanoseconds (0..999,999,999) after the tv_sec time.
++ *
++ * __reserved is held in case we need a yet finer resolution.
++ */
++struct statx_timestamp {
++	__s64	tv_sec;
++	__u32	tv_nsec;
++	__s32	__reserved;
++};
++
++/*
++ * Structures for the extended file attribute retrieval system call
++ * (statx()).
++ *
++ * The caller passes a mask of what they're specifically interested in as a
++ * parameter to statx().  What statx() actually got will be indicated in
++ * st_mask upon return.
++ *
++ * (Backported from Linux 4.11 into this 4.9 tree for the A01 v6 kernel.
++ * Layout and values are identical to 4.11 so musl/glibc statx() works
++ * unchanged.)
++ */
++struct statx {
++	/* 0x00 */
++	__u32	stx_mask;	/* What results were written [uncond] */
++	__u32	stx_blksize;	/* Preferred general I/O size [uncond] */
++	__u64	stx_attributes;	/* Flags conveying information about the file [uncond] */
++
++	/* 0x10 */
++	__u32	stx_nlink;	/* Number of hard links */
++	__u32	stx_uid;	/* User ID of owner */
++	__u32	stx_gid;	/* Group ID of owner */
++	__u16	stx_mode;	/* File mode */
++	__u16	__spare0[1];
++
++	/* 0x20 */
++	__u64	stx_ino;	/* Inode number */
++	__u64	stx_size;	/* File size */
++	__u64	stx_blocks;	/* Number of 512-byte blocks allocated */
++	__u64	stx_attributes_mask; /* Mask to show what's supported in stx_attributes */
++
++	/* 0x40 */
++	struct statx_timestamp	stx_atime;	/* Last access time */
++	struct statx_timestamp	stx_btime;	/* File creation time */
++	struct statx_timestamp	stx_ctime;	/* Last attribute change time */
++	struct statx_timestamp	stx_mtime;	/* Last data modification time */
++
++	/* 0x80 */
++	__u32	stx_rdev_major;	/* Device ID of special file [if bdev/cdev] */
++	__u32	stx_rdev_minor;
++	__u32	stx_dev_major;	/* ID of device containing file [uncond] */
++	__u32	stx_dev_minor;
++
++	/* 0x90 */
++	__u64	__spare2[14];	/* Spare space for future expansion */
++
++	/* 0x100 */
++};
++
++/*
++ * Flags to be stx_mask
++ *
++ * Query request/result mask for statx() and struct statx::stx_mask.
++ *
++ * These bits should be set in the mask argument of statx() to request
++ * particular items when calling statx().
++ */
++#define STATX_TYPE		0x00000001U	/* Want/got stx_mode & S_IFMT */
++#define STATX_MODE		0x00000002U	/* Want/got stx_mode & ~S_IFMT */
++#define STATX_NLINK		0x00000004U	/* Want/got stx_nlink */
++#define STATX_UID		0x00000008U	/* Want/got stx_uid */
++#define STATX_GID		0x00000010U	/* Want/got stx_gid */
++#define STATX_ATIME		0x00000020U	/* Want/got stx_atime */
++#define STATX_MTIME		0x00000040U	/* Want/got stx_mtime */
++#define STATX_CTIME		0x00000080U	/* Want/got stx_ctime */
++#define STATX_INO		0x00000100U	/* Want/got stx_ino */
++#define STATX_SIZE		0x00000200U	/* Want/got stx_size */
++#define STATX_BLOCKS		0x00000400U	/* Want/got stx_blocks */
++#define STATX_BASIC_STATS	0x000007ffU	/* The stuff in the normal stat struct */
++#define STATX_BTIME		0x00000800U	/* Want/got stx_btime */
++#define STATX_ALL		0x00000fffU	/* All currently supported flags */
++#define STATX__RESERVED		0x80000000U	/* Reserved for future struct statx expansion */
++
++/*
++ * Attributes to be found in stx_attributes and masked in stx_attributes_mask.
++ */
++#define STATX_ATTR_COMPRESSED		0x00000004 /* [I] File is compressed by the fs */
++#define STATX_ATTR_IMMUTABLE		0x00000010 /* [I] File is marked immutable */
++#define STATX_ATTR_APPEND		0x00000020 /* [I] File is append-only */
++#define STATX_ATTR_NODUMP		0x00000040 /* [I] File is not to be dumped */
++#define STATX_ATTR_ENCRYPTED		0x00000800 /* [I] File requires key to decrypt in fs */
++#define STATX_ATTR_AUTOMOUNT		0x00001000 /* Dir: Automount trigger */
++
+ #endif /* _UAPI_LINUX_STAT_H */

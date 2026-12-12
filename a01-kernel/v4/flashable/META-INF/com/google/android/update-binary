@@ -1,0 +1,40 @@
+#!/sbin/sh
+# DynamicIsland11? No -- A01 kernel with USER_NS (Flatpak) -- simple TWRP flasher
+# Usage (TWRP): Install > select this zip. It backs up the current boot
+# partition to /sdcard/boot-stock-backup.img (if not already there), then
+# writes boot-a01q-userns-v4.img to the boot partition.
+ui_print() { echo "ui_print $1" > /proc/self/fd/$2; echo "ui_print" > /proc/self/fd/$2; }
+OUTFD=$2
+ZIPFILE=$3
+ui_print " " $OUTFD
+ui_print "A01 kernel v4 4.9.227-KernelSU+ a01q + USER_NS/PID_NS (Flatpak) + KernelSU-Next 12851" $OUTFD
+BOOT=""
+for p in /dev/block/by-name/boot /dev/block/bootdevice/by-name/boot /dev/block/platform/*/by-name/boot; do
+  if [ -e "$p" ]; then BOOT="$p"; break; fi
+done
+if [ -z "$BOOT" ]; then
+  ui_print "ERRO: particao boot nao encontrada" $OUTFD
+  exit 1
+fi
+ui_print "Boot: $BOOT" $OUTFD
+mkdir -p /tmp/a01kern
+unzip -p "$ZIPFILE" boot-a01q-userns-v4.img > /tmp/a01kern/boot-a01q-userns-v4.img
+if [ ! -s /tmp/a01kern/boot-a01q-userns-v4.img ]; then
+  ui_print "ERRO: nao consegui extrair boot-a01q-userns-v4.img do zip" $OUTFD
+  exit 1
+fi
+SZ=$(stat -c %s /tmp/a01kern/boot-a01q-userns-v4.img 2>/dev/null || wc -c < /tmp/a01kern/boot-a01q-userns-v4.img)
+if [ "$SZ" != "67108864" ]; then
+  ui_print "ERRO: boot-a01q-userns-v4.img com tamanho errado: $SZ" $OUTFD
+  exit 1
+fi
+if [ -d /sdcard ] && [ ! -f /sdcard/boot-stock-backup.img ]; then
+  ui_print "Fazendo backup do boot original em /sdcard/boot-stock-backup.img" $OUTFD
+  dd if="$BOOT" of=/sdcard/boot-stock-backup.img bs=4096 2>/dev/null
+fi
+ui_print "Flashando novo kernel..." $OUTFD
+dd if=/tmp/a01kern/boot-a01q-userns-v4.img of="$BOOT" bs=4096 2>/dev/null
+sync
+ui_print "Pronto. Reinicie e teste: unshare --user sh -c id" $OUTFD
+ui_print "Se der bootloop, restaure /sdcard/boot-stock-backup.img pelo TWRP (Install Image > Boot)" $OUTFD
+exit 0

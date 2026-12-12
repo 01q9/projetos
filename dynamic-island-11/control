@@ -1,0 +1,9 @@
+Package: com.lizi.dynamicisland11
+Name: DynamicIsland11
+Version: 1.2.0
+Architecture: iphoneos-arm64
+Description: Dynamic Island no iPhone 11 (iOS 18.5, Dopamine 3.0 rootless) com app próprio de configurações e fix do rdar:45025538.
+Maintainer: Lizi
+Author: Muse
+Section: Tweaks
+Depends: mobilesubstrate (>= 0.9.5000), firmware (>= 18.0), firmware (<< 18.6)
