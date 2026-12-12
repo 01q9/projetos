@@ -1,6 +1,6 @@
-# projetos
+# Projetos
 
-Snapshot das sources dos projetos do Lizi, salvo em 2026-12-12. As sources tambem continuam na VM do Muse.
+Snapshot das sources dos projetos da Lizi, salvo em 2026-12-12. As sources tambem continuam na VM do Muse.
 
 ## Projetos
 
