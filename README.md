@@ -20,4 +20,3 @@ Snapshot das sources dos meus projetos pessoais, salvo em 2026-12-12. As sources
 - ios26-spoofer: 2026-12-11
 - odin4-arm64: 2026-12-12
 - Snapshot enviado ao GitHub: 2026-12-12
-- 
