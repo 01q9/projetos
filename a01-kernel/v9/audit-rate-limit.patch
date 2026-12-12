@@ -1,0 +1,17 @@
+diff --git a/kernel/audit.c b/kernel/audit.c
+index fcfcc05c6..4846c97ee 100644
+--- a/kernel/audit.c
++++ b/kernel/audit.c
+@@ -107,7 +107,11 @@ static __u32	audit_nlk_portid;
+ /* If audit_rate_limit is non-zero, limit the rate of sending audit records
+  * to that number per second.  This prevents DoS attacks, but results in
+  * audit records being dropped. */
+-static u32	audit_rate_limit;
++/* A01 v9: default rate limit 20/s. SELinux permissive on this ROM
++ * floods printk with avc denials (audit_lost ~185k in 5 min observed
++ * on v7), wasting CPU on a 2GB device. Userspace can still raise it
++ * via auditctl. */
++static u32	audit_rate_limit = 20;
+ 
+ /* Number of outstanding audit_buffers allowed.
+  * When set to zero, this means unlimited. */
