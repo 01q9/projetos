@@ -1,5 +1,5 @@
 #!/bin/bash
-# DynamicIsland11 v1.2.0 — build.sh
+# DynamicIsland11 v1.2.1 — build.sh
 # Compila o tweak + o app de configuracoes com Theos (rootless,
 # Dopamine 3.0) e gera o .deb em ./packages/
 #
@@ -14,7 +14,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-# v1.1.2/v1.2.0 — o build no Linux saía com umask 0007 e os arquivos do .deb
+# v1.1.2/v1.2.1 — o build no Linux saía com umask 0007 e os arquivos do .deb
 # ficavam 770/660, ilegíveis para o usuário `mobile` que roda o
 # Ajustes/SpringBoard. umask 0022 aqui + o after-stage no Makefile +
 # o fix-deb.py no final garantem 755/644 no pacote.
@@ -42,10 +42,10 @@ make clean || true
 # cópia no /tmp (tmpfs, onde funciona) e copia de volta.
 make package FINALPACKAGE=1 TARGET_CODESIGN="$PWD/.build-tools/ldid-sign.sh"
 
-# Pós-processamento v1.1.2/v1.2.0: corrige as permissões no .deb (755/644) e
+# Pós-processamento v1.1.2/v1.2.1: corrige as permissões no .deb (755/644) e
 # volta todos os .plist para XML — o Theos os converte para binário
 # (bplist00) no internal-package. Sem isto o app/tweak não aparece para o usuário mobile.
-DEB="packages/com.lizi.dynamicisland11_1.2.0_iphoneos-arm64.deb"
+DEB="packages/com.lizi.dynamicisland11_1.2.1_iphoneos-arm64.deb"
 if [ -f "$DEB" ]; then
     python3 fix-deb.py "$DEB"
 fi
