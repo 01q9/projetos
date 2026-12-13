@@ -1,4 +1,4 @@
-// DynamicIsland11 v1.1.1 — Dynamic Island no iPhone 11 (iPhone12,1),
+// DynamicIsland11 v1.2.1 — Dynamic Island no iPhone 11 (iPhone12,1),
 // v1.1.1: mesma logica da v1.1.0, SEM respring automatico no postinst/postrm.
 // iOS 18.5, Dopamine 3.0 rootless. Autor: Muse — para Lizi.
 // Licenca: MIT (ver README.md)
@@ -161,7 +161,17 @@ static BOOL DI11IsSupportedOS(void) {
 // e uma pilula simples, honesta, que prova que a injecao funcionou
 // e mostra hora + musica tocando quando houver.
 // ---------------------------------------------------------------------------
+@interface DI11IslandWindow : UIWindow
+@end
+@implementation DI11IslandWindow
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = [super hitTest:point withEvent:event];
+    // Full-screen window must not block SpringBoard touches outside pill.
+    return (hit == self) ? nil : hit;
+}
+@end
 static UIWindow *g_islandWindow = nil;
+static void DI11CreateIsland(void);
 static UIView *g_pill = nil;
 static UILabel *g_pillLabel = nil;
 static UILabel *g_pillSubLabel = nil;
@@ -236,7 +246,7 @@ static void DI11IslandTapped(void) {
 static DI11TapTarget *g_tapTarget = nil;
 
 static void DI11UpdateIslandVisibility(void) {
-    if (!g_islandWindow) return;
+    if (!g_islandWindow) { DI11CreateIsland(); if (!g_islandWindow) return; }
     BOOL shouldShow = g_enabled && g_isIPhone11;
     if (shouldShow && g_hideWhenIdle && !g_showAlways) {
         // hideWhenIdle sozinho, sem showAlways: esconde quando ocioso.
@@ -253,8 +263,29 @@ static void DI11UpdateIslandVisibility(void) {
 
 static void DI11CreateIsland(void) {
     if (g_islandWindow || !g_enabled || !g_isIPhone11) return;
-    UIWindow *win = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    UIWindow *win = nil;
+    // iOS 18 SpringBoard: a UIWindow without a windowScene is never
+    // composited (invisible) even with hidden=NO. Attach to the
+    // foreground window scene when available.
+    for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+        if ([scene isKindOfClass:[UIWindowScene class]] &&
+            scene.activationState == UISceneActivationStateForegroundActive) {
+            win = [[DI11IslandWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+            break;
+        }
+    }
+    if (!win) {
+        for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+            if ([scene isKindOfClass:[UIWindowScene class]]) {
+                win = [[DI11IslandWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+                break;
+            }
+        }
+    }
+    if (!win) win = [[DI11IslandWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    win.frame = [UIScreen mainScreen].bounds;
     win.windowLevel = UIWindowLevelStatusBar + 100;
+    win.windowLevel = 1000001; // above status bar / lock screen layers in SB
     win.backgroundColor = [UIColor clearColor];
     win.userInteractionEnabled = YES;
     win.hidden = NO;
@@ -289,6 +320,7 @@ static void DI11CreateIsland(void) {
     g_pillLabel = label;
     g_pillSubLabel = sub;
     DI11LayoutIsland();
+    win.hidden = NO;
     DI11UpdateIslandVisibility();
     g_islandTimer = [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *t) {
         (void)t;
@@ -419,8 +451,11 @@ static void DI11HookHasDynamicIslandIfPresent(void) {
 static void DI11PrefsChangedCallback(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef userInfo) {
     (void)center; (void)observer; (void)name; (void)object; (void)userInfo;
     DI11LoadPrefs();
-    DI11UpdateIslandVisibility();
-    DI11LayoutIsland();
+    dispatch_async(dispatch_get_main_queue(), ^{
+        DI11CreateIsland(); // v1.2.1: not only in %ctor
+        DI11UpdateIslandVisibility();
+        DI11LayoutIsland();
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -453,9 +488,12 @@ static void DI11PrefsChangedCallback(CFNotificationCenterRef center, void *obser
 
         // 4) Ilha propria: cria depois de 1,5 s, quando o SpringBoard
         //    ja montou a tela inicial.
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
-            dispatch_get_main_queue(), ^{
-                DI11CreateIsland();
-            });
+        for (NSNumber *delay in @[@1.5, @3.0, @6.0, @12.0]) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)([delay doubleValue] * NSEC_PER_SEC)),
+                dispatch_get_main_queue(), ^{
+                    DI11CreateIsland();
+                    DI11UpdateIslandVisibility();
+                });
+        }
     }
 }
