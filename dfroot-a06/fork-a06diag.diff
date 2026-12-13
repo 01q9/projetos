@@ -1,0 +1,34 @@
+--- research/DirtyFrag/app/build.gradle.kts	2026-12-13 19:43:07.336514689 +0000
++++ fork/app/build.gradle.kts	2026-12-13 19:50:36.711931964 +0000
+@@ -22,8 +22,8 @@
+         // notes by matching the tag against the CHANGELOG heading, so this version and `## 1.19` have
+         // to agree. The version pill, the log header ExploitRunner writes and everything else read
+         // these two lines through BuildConfig, so this is the only place the identity lives.
+-        versionCode = 36
+-        versionName = "1.19"
++        versionCode = 37
++        versionName = "1.19-a06diag"
+ 
+         ndk {
+             abiFilters += listOf("arm64-v8a")
+--- research/DirtyFrag/app/src/main/java/df/root/BootReceiver.java	2026-12-13 19:43:07.337160257 +0000
++++ fork/app/src/main/java/df/root/BootReceiver.java	2026-12-13 20:00:24.523733468 +0000
+@@ -49,6 +49,8 @@
+         if (!Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
+             return;
+         }
++        // a06diag: never autorun in diagnostic build
++        if (true) { Log.i(TAG, "v0-diag boot: autorun held by diag build"); return; }
+         // Nothing can take the shellcode's /dev/df mutex a second time (see RootState), so a run
+         // started here would only hold a wakelock while it polls nodes that cannot move. Saying
+         // "already hooked, skipping" hides the one case a user needs in logcat: a boot that was
+--- research/DirtyFrag/lkm/dfroot.c	2026-12-13 19:43:07.347137727 +0000
++++ fork/lkm/dfroot.c	2026-12-13 19:50:39.199790546 +0000
+@@ -4,6 +4,7 @@
+ #include <linux/kprobes.h>
+ #include <linux/module.h>
+ #include <linux/namei.h>
++MODULE_VERSION("1.19-a06diag");
+ MODULE_LICENSE("GPL");
+ MODULE_DESCRIPTION("DFRoot LKM");
+ 
