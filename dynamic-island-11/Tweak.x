@@ -96,7 +96,7 @@ static void DI11LoadPrefs(void) {
     }
     if (prefs[@"enabled"] != nil) g_enabled = [prefs[@"enabled"] boolValue];
     if (prefs[@"rdarFix"] != nil) g_rdarFixEnabled = [prefs[@"rdarFix"] boolValue];
-    if (prefs[@"yOffset"] != nil) g_yOffset = [prefs[@"yOffset"] floatValue];
+    if (prefs[@"yOffset"] != nil) { g_yOffset = [prefs[@"yOffset"] floatValue]; if (g_yOffset < 0) g_yOffset = 0; if (g_yOffset > 60) g_yOffset = 60; }
     if (prefs[@"hideWhenIdle"] != nil) g_hideWhenIdle = [prefs[@"hideWhenIdle"] boolValue];
     if (prefs[@"showAlways"] != nil) g_showAlways = [prefs[@"showAlways"] boolValue];
 }
@@ -167,7 +167,7 @@ static BOOL DI11IsSupportedOS(void) {
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     UIView *hit = [super hitTest:point withEvent:event];
     // Full-screen window must not block SpringBoard touches outside pill.
-    return (hit == self) ? nil : hit;
+    return (hit == self || hit == self.rootViewController.view) ? nil : hit;
 }
 @end
 static UIWindow *g_islandWindow = nil;
@@ -262,6 +262,10 @@ static void DI11UpdateIslandVisibility(void) {
 }
 
 static void DI11CreateIsland(void) {
+    if (g_islandWindow && !g_islandWindow.windowScene) {
+        [g_islandTimer invalidate]; g_islandTimer = nil;
+        g_islandWindow.hidden = YES; g_islandWindow = nil; g_pill = nil;
+    }
     if (g_islandWindow || !g_enabled || !g_isIPhone11) return;
     UIWindow *win = nil;
     // iOS 18 SpringBoard: a UIWindow without a windowScene is never
@@ -282,10 +286,9 @@ static void DI11CreateIsland(void) {
             }
         }
     }
-    if (!win) win = [[DI11IslandWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    if (!win) return; // no scene yet: retries/prefsChanged will try again
     win.frame = [UIScreen mainScreen].bounds;
     win.windowLevel = UIWindowLevelStatusBar + 100;
-    win.windowLevel = 1000001; // above status bar / lock screen layers in SB
     win.backgroundColor = [UIColor clearColor];
     win.userInteractionEnabled = YES;
     win.hidden = NO;
@@ -314,7 +317,11 @@ static void DI11CreateIsland(void) {
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc]
         initWithTarget:g_tapTarget action:@selector(handleTap:)];
     [pill addGestureRecognizer:tap];
-    [win addSubview:pill];
+    UIViewController *vc = [[UIViewController alloc] init];
+    vc.view.backgroundColor = [UIColor clearColor];
+    vc.view.userInteractionEnabled = YES;
+    win.rootViewController = vc;
+    [vc.view addSubview:pill];
     g_islandWindow = win;
     g_pill = pill;
     g_pillLabel = label;
@@ -452,6 +459,7 @@ static void DI11PrefsChangedCallback(CFNotificationCenterRef center, void *obser
     (void)center; (void)observer; (void)name; (void)object; (void)userInfo;
     DI11LoadPrefs();
     dispatch_async(dispatch_get_main_queue(), ^{
+        DI11WriteMobileGestaltSubtype(g_enabled ? kSpoofedArtworkDeviceSubType : 0);
         DI11CreateIsland(); // v1.2.1: not only in %ctor
         DI11UpdateIslandVisibility();
         DI11LayoutIsland();
@@ -470,9 +478,7 @@ static void DI11PrefsChangedCallback(CFNotificationCenterRef center, void *obser
         // 1) Escreve o cache do MobileGestalt de verdade (fix v1.1.0).
         //    So quando ligado; desligado, volta o subtype para 0
         //    (mesmo padrao do VisibleIsland). Best-effort.
-        if (g_enabled) {
-            DI11WriteMobileGestaltSubtype(kSpoofedArtworkDeviceSubType);
-        }
+        DI11WriteMobileGestaltSubtype(g_enabled ? kSpoofedArtworkDeviceSubType : 0);
 
         // 2) Spoof em runtime (apoio) + hasDynamicIsland.
         void *mgSymbol = MSFindSymbol(NULL, "_MGCopyAnswer");
