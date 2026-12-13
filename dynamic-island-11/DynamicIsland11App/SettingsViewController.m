@@ -1,4 +1,4 @@
-// DynamicIsland11 — app próprio de configurações (v1.2.0).
+// DynamicIsland11 — app próprio de configurações (v1.2.1).
 //
 // Substitui o menu do PreferenceLoader, que nunca aparecia em
 // Ajustes > Geral. O app é um app UIKit normal, instalado em
@@ -19,6 +19,8 @@
 // 0 desligado). Best-effort: se falhar, não crasha e só avisa.
 #import "SettingsViewController.h"
 #import <objc/message.h>
+#import <spawn.h>
+#import <sys/wait.h>
 
 static NSString * const kPrefsPath = @"/var/jb/Library/Preferences/com.lizi.dynamicisland11.plist";
 static NSString * const kMGCachePath = @"/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist";
@@ -50,7 +52,7 @@ static NSString * const kMGCachePath = @"/var/containers/Shared/SystemGroup/syst
 }
 
 - (BOOL)savePrefs {
-    BOOL ok = [self.prefs writeToFile:kPrefsPath atomically:YES];
+    BOOL ok = [self.prefs writeToFile:kPrefsPath atomically:NO]; // v1.2.1 non-atomic
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
         CFSTR("com.lizi.dynamicisland11/prefsChanged"), NULL, NULL, YES);
     self.statusLabel.text = ok ? @"Salvo." : @"Falha ao salvar o arquivo de prefs.";
@@ -100,6 +102,18 @@ static NSString * const kMGCachePath = @"/var/containers/Shared/SystemGroup/syst
 }
 
 - (void)respring {
+    // v1.2.1: sbreload first (same as PowerApp, works rootless);
+    // FBSSystemService below is only a fallback (no entitlements).
+    for (NSString *path in @[@"/var/jb/usr/bin/sbreload", @"/usr/bin/sbreload"]) {
+        if ([[NSFileManager defaultManager] isExecutableFileAtPath:path]) {
+            pid_t pid = 0;
+            const char *argv[] = {[path UTF8String], NULL};
+            if (posix_spawn(&pid, [path UTF8String], NULL, NULL, (char *const *)argv, NULL) == 0) {
+                self.statusLabel.text = @"Respring via sbreload...";
+                return;
+            }
+        }
+    }
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
         CFSTR("com.lizi.dynamicisland11/prefsChanged"), NULL, NULL, YES);
     @try {
