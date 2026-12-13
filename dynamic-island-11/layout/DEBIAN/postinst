@@ -1,6 +1,9 @@
 #!/bin/sh
-# DynamicIsland11 — pós-instalação, v1.2.0
-# SEM respring automático: o Sileo/Dopamine pede o respring quando
-# você quiser. Respring automático com sbreload/killall SpringBoard
-# estava causando respring duplo e problemas no Dopamine 3.0.
+# DynamicIsland11 v1.2.1 postinst — NO auto respring ever.
+# Only fix prefs permissions so the standalone app (mobile) can save
+# non-atomically without chmodding the whole Preferences directory.
+mkdir -p /var/jb/Library/Preferences 2>/dev/null || true
+if [ -f /var/jb/Library/Preferences/com.lizi.dynamicisland11.plist ]; then
+  chmod 666 /var/jb/Library/Preferences/com.lizi.dynamicisland11.plist 2>/dev/null || true
+fi
 exit 0
