@@ -1,0 +1,132 @@
+diff --git a/Makefile b/Makefile
+index fd1de6530..47cc76e9c 100644
+--- a/Makefile
++++ b/Makefile
+@@ -535,7 +535,6 @@ KBUILD_CFLAGS += $(call cc-disable-warning, format-invalid-specifier)
+ KBUILD_CFLAGS += $(call cc-disable-warning, gnu)
+ KBUILD_CFLAGS += $(call cc-disable-warning, address-of-packed-member)
+ KBUILD_CFLAGS += $(call cc-disable-warning, duplicate-decl-specifier)
+-KBUILD_CFLAGS += -Wno-undefined-optimized
+ KBUILD_CFLAGS += -Wno-tautological-constant-out-of-range-compare
+ KBUILD_CFLAGS += $(call cc-option, -Wno-sometimes-uninitialized)
+ KBUILD_CFLAGS += -Wno-asm-operand-widths
+diff --git a/drivers/bluetooth/Makefile b/drivers/bluetooth/Makefile
+index 122b1843e..9a2c07115 100644
+--- a/drivers/bluetooth/Makefile
++++ b/drivers/bluetooth/Makefile
+@@ -48,3 +48,5 @@ hci_uart-$(CONFIG_BT_HCIUART_MRVL)	+= hci_mrvl.o
+ hci_uart-objs				:= $(hci_uart-y)
+ 
+ ccflags-y += -D__CHECK_ENDIAN__
++# v2 fix: btfm_slim.c includes <btfm_slim.h> which lives in this dir
++ccflags-y += -Idrivers/bluetooth
+diff --git a/drivers/gpu/msm/Makefile b/drivers/gpu/msm/Makefile
+index 005822672..e777765ff 100644
+--- a/drivers/gpu/msm/Makefile
++++ b/drivers/gpu/msm/Makefile
+@@ -1,4 +1,6 @@
+ ccflags-y := -Iinclude/linux
++# v2 fix: kgsl_trace.c includes ./kgsl_trace.h from this dir
++ccflags-y += -Idrivers/gpu/msm
+ 
+ msm_kgsl_core-y = \
+ 	kgsl.o \
+diff --git a/drivers/input/input_booster.c b/drivers/input/input_booster.c
+index 7eedd516e..8df468166 100644
+--- a/drivers/input/input_booster.c
++++ b/drivers/input/input_booster.c
+@@ -553,7 +553,7 @@ void init_sysfs_device(struct class* sysfs_class, struct t_ib_device_tree* ib_dt
+ 	}
+ }
+ 
+-int is_ib_init_succeed()
++int is_ib_init_succeed(void)
+ {
+ 	return (ib_trigger != NULL && ib_device_trees != NULL &&
+ 		ib_list != NULL && qos_list != NULL) ? 1 : 0;
+diff --git a/drivers/media/platform/msm/camera_v2/common/Makefile b/drivers/media/platform/msm/camera_v2/common/Makefile
+index 74fe58f43..6005f804f 100644
+--- a/drivers/media/platform/msm/camera_v2/common/Makefile
++++ b/drivers/media/platform/msm/camera_v2/common/Makefile
+@@ -1,3 +1,5 @@
+ ccflags-y += -Idrivers/media/platform/msm/camera_v2/
+ ccflags-y += -Idrivers/misc/
++# v2 fix: cam_smmu_api.c includes <msm_camera_tz_util.h> from this dir
++ccflags-y += -Idrivers/media/platform/msm/camera_v2/common
+ obj-$(CONFIG_MSMB_CAMERA) += msm_camera_io_util.o cam_smmu_api.o cam_hw_ops.o cam_soc_api.o msm_camera_tz_util.o
+diff --git a/drivers/media/platform/msm/camera_v2/isp/Makefile b/drivers/media/platform/msm/camera_v2/isp/Makefile
+index d36b1e2d5..04c988328 100644
+--- a/drivers/media/platform/msm/camera_v2/isp/Makefile
++++ b/drivers/media/platform/msm/camera_v2/isp/Makefile
+@@ -1,6 +1,8 @@
+ ccflags-y += -Idrivers/media/platform/msm/camera_v2
+ ccflags-y += -Idrivers/media/platform/msm/camera_v2/sensor/io
+ ccflags-y += -Idrivers/media/platform/msm/camera_v2/common/
++# v2 fix: trace/events/msm_cam.h includes "msm_isp.h" from this dir
++ccflags-y += -Idrivers/media/platform/msm/camera_v2/isp
+ ifeq ($(CONFIG_MSM_ISP_V1),y)
+ obj-$(CONFIG_MSMB_CAMERA) += msm_isp_32.o msm_buf_mgr.o msm_isp_util_32.o msm_isp_axi_util_32.o msm_isp_stats_util_32.o
+ obj-$(CONFIG_MSMB_CAMERA) += msm_isp32.o
+diff --git a/drivers/media/platform/msm/camera_v2/sensor/io/Makefile b/drivers/media/platform/msm/camera_v2/sensor/io/Makefile
+index 549c35a80..f497a839f 100644
+--- a/drivers/media/platform/msm/camera_v2/sensor/io/Makefile
++++ b/drivers/media/platform/msm/camera_v2/sensor/io/Makefile
+@@ -2,5 +2,7 @@ ccflags-y += -Idrivers/media/platform/msm/camera_v2/
+ ccflags-y += -Idrivers/media/platform/msm/camera_v2/common
+ ccflags-y += -Idrivers/media/platform/msm/camera_v2/sensor
+ ccflags-y += -Idrivers/media/platform/msm/camera_v2/sensor/cci
++# v2 fix: sensor/msm_sensor.h includes "msm_camera_i2c.h" from this dir
++ccflags-y += -Idrivers/media/platform/msm/camera_v2/sensor/io
+ ccflags-y += -Idrivers/misc/
+ obj-$(CONFIG_MSMB_CAMERA)   += msm_camera_cci_i2c.o msm_camera_qup_i2c.o msm_camera_spi.o msm_camera_dt_util.o msm_camera_tz_i2c.o
+diff --git a/drivers/platform/msm/ipa/ipa_clients/Makefile b/drivers/platform/msm/ipa/ipa_clients/Makefile
+index a21313085..ca22943f7 100644
+--- a/drivers/platform/msm/ipa/ipa_clients/Makefile
++++ b/drivers/platform/msm/ipa/ipa_clients/Makefile
+@@ -1,3 +1,6 @@
++# v2 fix: trace/define_trace.h includes ./rndis_ipa_trace.h from this dir
++ccflags-y += -Idrivers/platform/msm/ipa/ipa_clients
++
+ obj-$(CONFIG_IPA3) += ipa_usb.o odu_bridge.o ipa_mhi_client.o ipa_uc_offload.o ipa_wdi3.o ipa_gsb.o
+ obj-$(CONFIG_IPA) += odu_bridge.o ipa_mhi_client.o ipa_uc_offload.o ipa_wdi3.o
+ obj-$(CONFIG_ECM_IPA) += ecm_ipa.o
+diff --git a/drivers/platform/msm/ipa/ipa_v2/Makefile b/drivers/platform/msm/ipa/ipa_v2/Makefile
+index fb0397092..59a05a59a 100644
+--- a/drivers/platform/msm/ipa/ipa_v2/Makefile
++++ b/drivers/platform/msm/ipa/ipa_v2/Makefile
+@@ -1,3 +1,6 @@
++# v2 fix: trace/define_trace.h includes ./ipa_trace.h from this dir
++ccflags-y += -Idrivers/platform/msm/ipa/ipa_v2
++
+ obj-$(CONFIG_IPA) += ipat.o
+ ipat-y := ipa.o ipa_debugfs.o ipa_hdr.o ipa_flt.o ipa_rt.o ipa_dp.o ipa_client.o \
+ 	ipa_utils.o ipa_nat.o ipa_intf.o teth_bridge.o ipa_interrupts.o \
+diff --git a/drivers/usb/gadget/Makefile b/drivers/usb/gadget/Makefile
+index 2dccdd041..eed4e3509 100644
+--- a/drivers/usb/gadget/Makefile
++++ b/drivers/usb/gadget/Makefile
+@@ -4,6 +4,8 @@
+ subdir-ccflags-$(CONFIG_USB_GADGET_DEBUG)	:= -DDEBUG
+ subdir-ccflags-$(CONFIG_USB_GADGET_VERBOSE)	+= -DVERBOSE_DEBUG
+ ccflags-y				+= -I$(srctree)/drivers/usb/gadget/udc
++# v2 fix: configfs.c includes <function/u_ncm.h> from this dir
++ccflags-y				+= -I$(srctree)/drivers/usb/gadget
+ 
+ obj-$(CONFIG_USB_LIBCOMPOSITE)	+= libcomposite.o
+ libcomposite-y			:= usbstring.o config.o epautoconf.o
+diff --git a/kernel/Makefile b/kernel/Makefile
+index c134317c4..95545a2e0 100644
+--- a/kernel/Makefile
++++ b/kernel/Makefile
+@@ -125,7 +125,10 @@ $(obj)/configs.o: $(obj)/config_data.h
+ # config_data.h contains the same information as ikconfig.h but gzipped.
+ # Info from config_data can be extracted from /proc/config*
+ targets += config_data.gz
+-$(obj)/config_data.gz: arch/arm64/configs/samsung/a01q_eur_open_defconfig FORCE
++# v2 fix: was hardcoded to arch/arm64/configs/samsung/a01q_eur_open_defconfig,
++# so /proc/config.gz showed the stock config even though the build used .config.
++# Use the real config so IKCONFIG matches the built kernel.
++$(obj)/config_data.gz: $(KCONFIG_CONFIG) FORCE
+ 	$(call if_changed,gzip)
+ 
+       filechk_ikconfiggz = (echo "static const char kernel_config_data[] __used = MAGIC_START"; cat $< | scripts/basic/bin2c; echo "MAGIC_END;")
