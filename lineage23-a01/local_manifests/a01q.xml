@@ -2,8 +2,8 @@
 <manifest>
   <!-- LineageOS 23.2 unofficial a01q - baseado nas arvores Axel37733 lineage-22.2 -->
   <!-- UNTESTED: branches 22.2 sao o ponto de partida, nao garantia de build no 23.2 -->
-  <remote name="github" fetch="https://github.com/" />
-  <project path="device/samsung/a01q" name="Axel37733/android_device_samsung_a01q" remote="github" revision="lineage-22.2" />
-  <project path="vendor/samsung/a01q" name="Axel37733/android_vendor_samsung_a01q" remote="github" revision="lineage-22.2" />
-  <project path="kernel/samsung/msm8937" name="Axel37733/android_kernel_samsung_msm8937" remote="github" revision="lineage-22.2" />
+  <remote name="a01q-github" fetch="https://github.com/" />
+  <project path="device/samsung/a01q" name="Axel37733/android_device_samsung_a01q" remote="a01q-github" revision="lineage-22.2" />
+  <project path="vendor/samsung/a01q" name="Axel37733/android_vendor_samsung_a01q" remote="a01q-github" revision="lineage-22.2" />
+  <project path="kernel/samsung/msm8937" name="Axel37733/android_kernel_samsung_msm8937" remote="a01q-github" revision="lineage-22.2" />
 </manifest>
