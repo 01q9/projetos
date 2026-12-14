@@ -1,0 +1,73 @@
+# Plano de porte — LineageOS 23 unofficial, Galaxy A01 SM-A015M (a01q)
+
+Data: 2026-12-13. Status: **plano + esqueleto. Nada buildado, nada testado, nada flashado.**
+
+## Baseline (skill legacy_android_kernel_userspace)
+- Aparelho: SM-A015M, codename `a01q`, SDM439 (família msm8937), 2 GB RAM, Adreno 505.
+- Rodando: LineageOS 22 unofficial / Android 15 (`22-20260705-UNOFFICIAL-a01q`),
+  kernel 4.9.227, vendor patch 2022-03-01, baseband Unknown, disco descriptografado.
+- Kernel nosso v13-clean-ksu-modern (base ifoodplayer android_kernel_samsung_a01q,
+  stock config + Flatpak mínimo + KernelSU-Next v3.2.0-legacy/33129) bootou 2026-12-13.
+  Um boot não é prova completa de known-good (lição v7).
+- Recovery: TWRP 3.7.0_12-smiley. Backup TWRP prism/boot/recovery/data no SD.
+- Rollback (papel): força Volume-+Power 10s; TWRP Volume++Power (solta Power no logo,
+  mantém Volume+), SD, carregador; kernel-only = restore só boot; total =
+  prism/boot/recovery/data (data sobrescreve); Format Data + restore = último recurso;
+  bateria >50% antes de flash/restore. Sem TWRP: dwn + odin4 de outro host, firmware exato.
+- WiFi-only na prática (gaveta SIM danificada): telefonia fora do caminho crítico.
+
+## Achados de pesquisa (XDA/Reddit/GitHub)
+1. **Não há device tree LineageOS pública mantida pro a01q** encontrada no XDA/GitHub.
+   XDA do A01 é quase só TWRP + GSI (ex.: thread GSI SM-A015, crDroid/Arrow/LOS19.1 GSI;
+   existe thread "[ROM][13][UNOFFICIAL] LineageOS 20 for Samsung Galaxy A01 (SM-A015M/F)"
+   citada em índices do XDA). Reddit: sem documentação útil de porting pro a01q.
+   A LOS22 que roda no aparelho veio de lugar aleatório (Telegram) — **a árvore dela
+   não é pública/conhecida; o porte começa extraindo do aparelho/zip, não clonando tree pronta.**
+2. **Prova de conceito SDM439 + kernel 4.9 + Android 16 existe:** família Xiaomi Mi439
+   (Redmi 7A pine, Redmi 8 olive, 8A olivelite...) teve LineageOS 23 oficial.
+   É a referência de patches (device/xiaomi/mi439-common, kernel msm8937) — mas é Xiaomi,
+   não Samsung: vendor, sepolicy, DTBO e blobs do a01q são outra história.
+3. LineageOS 23.0 = Android 16 (QPR0, jun/2025), branch `lineage-23.0`,
+   repo init `-u https://github.com/LineageOS/android.git -b lineage-23.0 --git-lfs`.
+   Samsung na lista inicial 23.0: S10/Note10/S20FE/A21s etc. — nada de A01.
+4. APEX/gráficos/Wi-Fi/áudio: não são bloqueadores conceituais se reaproveitar
+   kernel+vendor que já rodam na LOS22; risco é HAL AIDL/sepolicy/VNDK do Android 16
+   contra blobs de vendor Android 10/11.
+
+## Viabilidade na VM
+- VM: 4 vCPU, 7,8 GB RAM, 132 GB livres (150 GB total).
+- Build completo LOS23: repo sync ~100+ GB, out dezenas de GB, ccache idem;
+  RAM recomendada 16 GB+ (link final/soong estoura 8 GB). **VM atual não comporta
+  build completo com folga** — sync pode caber raspando sem ccache, build tende a
+  morrer no link ou levar muitas horas com swap.
+- Mitigações: clone raso (`--depth=1`), sem ccache ou ccache pequeno, `-j3`,
+  swapfile grande, build só `bootimage`/`systemimage` por etapas, ou máquina externa.
+  Decisão de máquina é da Lizi antes de syncar qualquer coisa.
+
+## Estratégia de porte (uma variável por vez)
+Degrau 0 — Extrair baseline do aparelho (sem flash): getprop completo, fstab,
+  `/vendor/etc/vintf/manifest.xml`, lista de HALs, tamanhos de partição,
+  boot.img atual (header/páginas/cmdline), proprietary-files a partir do LOS22.
+Degrau 1 — Device tree a partir do Mi439-common + fatos do a01q (esqueleto já em
+  `device/samsung/a01q/`), vendor blobs extraídos do LOS22, kernel ifoodplayer v13.
+Degrau 2 — `lunch lineage_a01q-userdebug` + build só de imagens; corrigir erros de
+  build system/HAL removida/sepolicy um a um, registrando cada um.
+Degrau 3 — Primeiro boot: esperar bootloop/fastbt01; log via pstore/dmesg/logcat
+  se subir init; uma correção por imagem, hipótese ranqueada, sem anunciar causa.
+Degrau 4 — Checklist ordenado: boot → tela/toque → Wi-Fi → áudio → câmera →
+  root (KernelSU manager v3.2.0/33129, nunca atualizar pro 3.4.2) → uso sustentado.
+  Telefonia/modem: fora do escopo inicial.
+
+## Bloqueios esperados (hipóteses, não fatos)
+1. Vendor blobs antigos x VNDK/HAL AIDL Android 16 (gralloc/composer, audio, camera).
+2. Sepolicy Samsung + permissive herdado; enforcing é trabalho posterior.
+3. BPF/eBPF e config de kernel 4.9 x requisitos Android 16 (Mi439 já resolveu p/ Xiaomi).
+4. AVB/vbmeta/DTBO Samsung — reaproveitar empacotamento que já bootou (v13).
+5. RAM 2 GB: low_ram config, zram, sem GApps pesado; desempenho é circo, não meta.
+6. Disco/RAM da VM pro build (acima).
+
+## O que já existe aqui
+- `device/samsung/a01q/` esqueleto (AndroidProducts, lineage_a01q.mk, device.mk,
+  BoardConfig.mk com TODOs de verificação, fstab placeholder — NÃO flashar).
+- `local_manifests/a01q.xml` esqueleto com TODOs de árvores.
+- `TEST-CHECKLIST-lineage23-a01.md` (helper) — checklist de teste/rollback.
