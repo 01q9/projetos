@@ -71,3 +71,19 @@ Degrau 4 — Checklist ordenado: boot → tela/toque → Wi-Fi → áudio → c�
   BoardConfig.mk com TODOs de verificação, fstab placeholder — NÃO flashar).
 - `local_manifests/a01q.xml` esqueleto com TODOs de árvores.
 - `TEST-CHECKLIST-lineage23-a01.md` (helper) — checklist de teste/rollback.
+
+## Adendo (helper blockers Samsung, 2026-12-13)
+- Correcao: vendor final do a01q e Android 12 / One UI Core 4.1 (API 31), nao 10/11.
+  Blobs do 12; gap de 4 versoes pro 16. Quem passou pelo Android 15 ja pagou o
+  custo pos-VNDK; 15->16 e shim/auditoria incremental.
+- Precedente direto: Palm PVG100 (msm8937, Adreno 505) rodando Lineage 23.2/Android 16
+  com HALs compiladas da tree unificada Xiaomi msm8937.
+- Sem fingerprint no A01 (so face unlock 2D): remover HAL/feature, nao-blocker.
+- Recovery dedicado non-A/B (TWRP na particao recovery); TrebleDroid lista A/B,
+  contradicao a confirmar com ro.build.ab_update no aparelho.
+- Dynamic partitions nativas (lancou Android 10); constraint e tamanho do super
+  (16/32GB) - rota GSI deletava logica product via fastbootd pra caber.
+- AVB: reusar vbmeta patcheado ja provado, nao gerar novo com chaves do build 16.
+- DTBO: confirmar existencia no by-name; se houver, manter stock casado com kernel 4.9.
+- Sepolicy: vendor API 202504 no Android 16; permissive no bring-up, enforcing por AVC.
+- Camera (sensor/chromatix Samsung) e RIL secril: maiores atritos apos vendor generico.
