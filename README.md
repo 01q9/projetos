@@ -6,7 +6,7 @@ Snapshot das sources dos meus projetos pessoais, salvo em 2026-12-12. As sources
 
 - `dynamic-island-11/` - Tweak rootless (iOS 18.5) que desenha uma Dynamic Island, com app standalone de configurações. Versões 1.0.0 a 1.2.0, plano da 1.2.1 incluido.
 - `ios26-spoofer/` - Tweak rootless que faz apps que exigem o iOS 26.0 enxergar iOS 26.0 para passar de barreiras de apps.
-- `a01-kernel/` - Trabalho nos meus kernels customizados do Galaxy A01 (SM-A015M, a01q): relatórios de build, configs finais, patches (backport de statx na v6, STATX_MNT_ID/UNIQUE na v7), scripts de repack e guias (rebuild do Termux). v7 e a versão estável: WiFi, USER_NS, KernelSU-Next 1.1.1/driver 12851. v8 está em andamento.
+- `a01-kernel/` - Trabalho nos meus kernels customizados do Galaxy A01 (SM-A015M, a01q): relatórios de build, configs finais, patches (backport de statx na v6, STATX_MNT_ID/UNIQUE na v7), scripts de repack e guias (rebuild do Termux). v13 e a versão estável: WiFi, USER_NS, KernelSU-Next 3.2.5/driver 12851. v8 está finalizado.
 - `odin4-arm64/` - relatórios do build ARM64 estático (aarch64-musl) do odin4 open source (Llucs/odin4), pra fleshar qualquer Samsung por outro celular via OTG com o celular Samsung em modo download.
 
 ## O que ficou de fora, e por que
