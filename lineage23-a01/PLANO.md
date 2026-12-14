@@ -87,3 +87,14 @@ Degrau 4 — Checklist ordenado: boot → tela/toque → Wi-Fi → áudio → c�
 - DTBO: confirmar existencia no by-name; se houver, manter stock casado com kernel 4.9.
 - Sepolicy: vendor API 202504 no Android 16; permissive no bring-up, enforcing por AVC.
 - Camera (sensor/chromatix Samsung) e RIL secril: maiores atritos apos vendor generico.
+
+## Adendo viabilidade VM (helper, 2026-12-13)
+- Oficial LOS21+: 64GB RAM, 400GB livres (wiki). AOSP: ~250GB checkout + 150GB build.
+- Conta realista 1 aparelho: source shallow 80-120GB + out 60-120GB + swap 24-32GB
+  = 164-272GB. VM tem 132GB livres: sync sozinho pode encher o disco.
+- Minimo pratico: ~250GB livres; confortavel 400GB + ccache.
+- RAM 7,8GB: Soong/Metalava/R8/LLD estouram; tentativa exigiria zram 16-24GB +
+  swapfile 24-32GB (40-56GB virtual), -j2, thrashing pesado.
+- Tempo se disco expandido: sync horas; primeiro build 18-36h+ com OOM/retomadas.
+- Branch atual citada: lineage-23.2. Jack irrelevante (Soong/Kati/Ninja).
+- Veredito: NAO iniciar build completo nessa VM; expandir disco/RAM ou maquina externa.
