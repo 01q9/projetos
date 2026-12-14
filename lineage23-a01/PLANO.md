@@ -118,3 +118,20 @@ Degrau 4 — Checklist ordenado: boot → tela/toque → Wi-Fi → áudio → c�
 - Remover start precoce de netd no init rc: Android 16 sobe netd em bpf-progs-loaded.
 - 16KB page size: nao-problema pra legacy 4KB.
 - Primeiro boot 16 faz upgrade de /data; downgrade pra 22.2 no mesmo data falha.
+
+## Adendo exemplos legado (helper, 2026-12-13)
+- Mi439: SDM439/Adreno505/2-3GB/kernel4.9, blobs Android 10, LOS 22.2 -> 23.0
+  oficial, wiki documentou 23.2; hoje nao mantido. Mesmo SoC do A01 ja no 16.
+- Mi8917 (msm8917/8937): branches 22.2/23.0/23.2; arvore mithorium-common
+  (MSM8937+SDM439) e a referencia natural de device tree/kernel config.
+- Pixel 3a sargo 23.2 unofficial kernel 4.9.337 enforcing: kernel ja tinha BPF 5.4.
+- Nexus 5 hammerhead 23.2 Go 2GB kernel 3.4 eBPF backportado; Nexus 5X 22.2;
+  Galaxy A5/A7 2017 22.2 kernel 3.18 backports eBPF/cgroupv2/PSI/binderfs.
+- Config BPF minimo: BPF, BPF_SYSCALL, CGROUP_BPF, NETFILTER_XT_MATCH_BPF,
+  INET_UDP_DIAG (+BPF_JIT) - em 4.9 nao basta config, e backport de subsistema.
+- Commits sargo: MADV_WIPEONFORK d2cd9ede6e19+df3735c5b40f+93949bb21b52;
+  cpuset_v2_mode e1cba4b85daa+b8d1b8ee93df+fixes; SELinux allowxperm parse/descarta.
+- Gralloc: manter HAL QCOM legado mithorium; TARGET_GRALLOC_HANDLE_HAS_RESERVED_SIZE
+  se display HAL esperar reserved_size. Audio: manter HIDL 6.0/7.x wrapper legado.
+- Leitura A01: (1) eBPF 5.4 no 4.9, (2) 3 patches boot A16, (3) tree mithorium-common
+  + blobs Samsung Android 12 + shims VNDK. Low-RAM: Go/sem GApps, margem zero.
