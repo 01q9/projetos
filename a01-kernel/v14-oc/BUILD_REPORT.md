@@ -35,8 +35,10 @@ quebra o pareamento. Não patchar com Magisk.
 - **Bateria >50%, carregador plugado. Backup TWRP no SD antes** (ideal:
   boot-v13-bom só-Boot; segunda via: zip/img da v13 no SD).
 - Flash pelo rcvr3 (TWRP). Passou do logo: conferir
-  `/sys/devices/system/cpu/cpu4/cpufreq/scaling_max_freq` = 2016000 e
-  cpu0 = 1459200, WiFi, touch, manager Working, `su -c id`, USER_NS unshare.
+  `/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq` = 2016000 e
+  cpu4 = 1459200, WiFi, touch, manager Working, `su -c id`, USER_NS unshare.
+  Nota: v14 aqui é overclock (a pedido da Lizi), não o statx do plano antigo;
+  statx fica pra próxima.
 - OC pode falhar tarde (reboot em uso/calor), não só no boot. Só vira
   known-good após reboot normal + uso sustentado. Não sobrescrever o
   backup da v13 com backup da v14 antes disso.
