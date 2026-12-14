@@ -1,0 +1,178 @@
+From: Muse (prep, unverified)
+Subject: [PATCH 2/3] cgroup/cpuset: backport cpuset_v2_mode mount option to 4.9
+
+Android 16 init/libprocessgroup mounts v1 cpuset with
+"cpuset_v2_mode"; unknown option makes parse_cgroupfs_options return
+-ENOENT and the mount fails.  Upstream: e1cba4b85daa (mount flag) +
+b8d1b8ee93df (v2 behavior in v1), adapted to this tree, which already
+has effective_cpus/effective_mems and the dfl-hierarchy v2 paths.
+
+is_in_v2_mode() = on default hierarchy OR v1 root mounted with the
+option; all 10 cgroup_subsys_on_dfl() decision sites in cpuset.c now
+use it.  Legacy "cpuset" fstype mount forwards the option instead of
+silently dropping user data (cf. upstream 1bf67c8fdbda, 2025).
+
+UNVERIFIED: not compiled, not booted.  Verify cpuset_bind ordering
+(top_cpuset.css.cgroup already rebound when bind runs?) and
+update_cpumask() still masking cpus_allowed by cpu_active_mask.
+--- a/include/linux/cgroup-defs.h
++++ b/include/linux/cgroup-defs.h
+@@ -68,6 +68,7 @@
+ enum {
+ 	CGRP_ROOT_NOPREFIX	= (1 << 1), /* mounted subsystems have no named prefix */
+ 	CGRP_ROOT_XATTR		= (1 << 2), /* supports extended attributes */
++	CGRP_ROOT_CPUSET_V2_MODE = (1 << 3), /* cpuset: use v2 behavior in v1 mount */
+ };
+ 
+ /* cftype->flags */
+--- a/kernel/cgroup.c
++++ b/kernel/cgroup.c
+@@ -1652,6 +1652,8 @@
+ 		seq_puts(seq, ",noprefix");
+ 	if (root->flags & CGRP_ROOT_XATTR)
+ 		seq_puts(seq, ",xattr");
++	if (root->flags & CGRP_ROOT_CPUSET_V2_MODE)
++		seq_puts(seq, ",cpuset_v2_mode");
+ 
+ 	spin_lock(&release_agent_path_lock);
+ 	if (strlen(root->release_agent_path))
+@@ -1720,6 +1722,10 @@
+ 			opts->flags |= CGRP_ROOT_XATTR;
+ 			continue;
+ 		}
++		if (!strcmp(token, "cpuset_v2_mode")) {
++			opts->flags |= CGRP_ROOT_CPUSET_V2_MODE;
++			continue;
++		}
+ 		if (!strncmp(token, "release_agent=", 14)) {
+ 			/* Specifying two release agents is forbidden */
+ 			if (opts->release_agent)
+--- a/kernel/cpuset.c
++++ b/kernel/cpuset.c
+@@ -294,6 +294,23 @@
+  * CPU / memory hotplug is handled asynchronously.
+  */
+ static void cpuset_hotplug_workfn(struct work_struct *work);
++
++/*
++ * v2 behavior applies on the default hierarchy, or on a v1 mount made
++ * with the "cpuset_v2_mode" option (Android 16 init/libprocessgroup).
++ * top_cpuset is rebound to the v1 root cgroup at mount time, so its
++ * root flags carry the option.  NOTE: verify bind-time ordering
++ * (cpuset_bind) on a real build before trusting this.
++ */
++static inline bool is_in_v2_mode(void)
++{
++	struct cgroup *root_cgrp = top_cpuset.css.cgroup;
++
++	if (cgroup_subsys_on_dfl(cpuset_cgrp_subsys))
++		return true;
++	return root_cgrp && root_cgrp->root &&
++		(root_cgrp->root->flags & CGRP_ROOT_CPUSET_V2_MODE);
++}
+ static DECLARE_WORK(cpuset_hotplug_work, cpuset_hotplug_workfn);
+ 
+ static DECLARE_WAIT_QUEUE_HEAD(cpuset_attach_wq);
+@@ -309,7 +326,11 @@
+ 	struct file_system_type *cgroup_fs = get_fs_type("cgroup");
+ 	struct dentry *ret = ERR_PTR(-ENODEV);
+ 	if (cgroup_fs) {
+-		char mountopts[] =
++		/* Forward cpuset_v2_mode; other legacy data stays ignored. */
++		char *mountopts =
++			(data && strstr(data, "cpuset_v2_mode")) ?
++			"cpuset,noprefix,cpuset_v2_mode,"
++			"release_agent=/sbin/cpuset_release_agent" :
+ 			"cpuset,noprefix,"
+ 			"release_agent=/sbin/cpuset_release_agent";
+ 		ret = cgroup_fs->mount(cgroup_fs, flags,
+@@ -494,7 +515,7 @@
+ 
+ 	/* On legacy hiearchy, we must be a subset of our parent cpuset. */
+ 	ret = -EACCES;
+-	if (!cgroup_subsys_on_dfl(cpuset_cgrp_subsys) &&
++	if (!is_in_v2_mode() &&
+ 	    !is_cpuset_subset(trial, par))
+ 		goto out;
+ 
+@@ -913,7 +934,7 @@
+ 		 * If it becomes empty, inherit the effective mask of the
+ 		 * parent, which is guaranteed to have some CPUs.
+ 		 */
+-		if (cgroup_subsys_on_dfl(cpuset_cgrp_subsys) &&
++		if (is_in_v2_mode() &&
+ 		    cpumask_empty(new_cpus))
+ 			cpumask_copy(new_cpus, parent->effective_cpus);
+ 
+@@ -931,7 +952,7 @@
+ 		cpumask_copy(cp->effective_cpus, new_cpus);
+ 		spin_unlock_irq(&callback_lock);
+ 
+-		WARN_ON(!cgroup_subsys_on_dfl(cpuset_cgrp_subsys) &&
++		WARN_ON(!is_in_v2_mode() &&
+ 			!cpumask_equal(cp->cpus_allowed, cp->effective_cpus));
+ 
+ 		update_tasks_cpumask(cp);
+@@ -1184,7 +1205,7 @@
+ 		 * If it becomes empty, inherit the effective mask of the
+ 		 * parent, which is guaranteed to have some MEMs.
+ 		 */
+-		if (cgroup_subsys_on_dfl(cpuset_cgrp_subsys) &&
++		if (is_in_v2_mode() &&
+ 		    nodes_empty(*new_mems))
+ 			*new_mems = parent->effective_mems;
+ 
+@@ -1202,7 +1223,7 @@
+ 		cp->effective_mems = *new_mems;
+ 		spin_unlock_irq(&callback_lock);
+ 
+-		WARN_ON(!cgroup_subsys_on_dfl(cpuset_cgrp_subsys) &&
++		WARN_ON(!is_in_v2_mode() &&
+ 			!nodes_equal(cp->mems_allowed, cp->effective_mems));
+ 
+ 		update_tasks_nodemask(cp);
+@@ -1493,7 +1514,7 @@
+ 
+ 	/* allow moving tasks into an empty cpuset if on default hierarchy */
+ 	ret = -ENOSPC;
+-	if (!cgroup_subsys_on_dfl(cpuset_cgrp_subsys) &&
++	if (!is_in_v2_mode() &&
+ 	    (cpumask_empty(cs->cpus_allowed) || nodes_empty(cs->mems_allowed)))
+ 		goto out_unlock;
+ 
+@@ -2023,7 +2044,7 @@
+ 	cpuset_inc();
+ 
+ 	spin_lock_irq(&callback_lock);
+-	if (cgroup_subsys_on_dfl(cpuset_cgrp_subsys)) {
++	if (is_in_v2_mode()) {
+ 		cpumask_copy(cs->effective_cpus, parent->effective_cpus);
+ 		cs->effective_mems = parent->effective_mems;
+ 	}
+@@ -2104,7 +2125,7 @@
+ 	mutex_lock(&cpuset_mutex);
+ 	spin_lock_irq(&callback_lock);
+ 
+-	if (cgroup_subsys_on_dfl(cpuset_cgrp_subsys)) {
++	if (is_in_v2_mode()) {
+ 		cpumask_copy(top_cpuset.cpus_allowed, cpu_possible_mask);
+ 		top_cpuset.mems_allowed = node_possible_map;
+ 	} else {
+@@ -2322,7 +2343,7 @@
+ 	cpus_updated = !cpumask_equal(&new_cpus, cs->effective_cpus);
+ 	mems_updated = !nodes_equal(new_mems, cs->effective_mems);
+ 
+-	if (cgroup_subsys_on_dfl(cpuset_cgrp_subsys))
++	if (is_in_v2_mode())
+ 		hotplug_update_tasks(cs, &new_cpus, &new_mems,
+ 				     cpus_updated, mems_updated);
+ 	else
+@@ -2360,7 +2381,7 @@
+ 	static cpumask_t new_cpus;
+ 	static nodemask_t new_mems;
+ 	bool cpus_updated, mems_updated;
+-	bool on_dfl = cgroup_subsys_on_dfl(cpuset_cgrp_subsys);
++	bool on_dfl = is_in_v2_mode();
+ 
+ 	mutex_lock(&cpuset_mutex);
+ 
