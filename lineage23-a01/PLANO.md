@@ -98,3 +98,23 @@ Degrau 4 — Checklist ordenado: boot → tela/toque → Wi-Fi → áudio → c�
 - Tempo se disco expandido: sync horas; primeiro build 18-36h+ com OOM/retomadas.
 - Branch atual citada: lineage-23.2. Jack irrelevante (Soong/Kati/Ninja).
 - Veredito: NAO iniciar build completo nessa VM; expandir disco/RAM ou maquina externa.
+
+## Adendo Android 16 / kernel (helper, 2026-12-13) - BLOQUEIO PRINCIPAL
+- Portar pra lineage-23.2 (Android 16 QPR2); 23.0 EOL, sem 23.1 publico.
+  Lunch: lineage_a01q-bp4a-userdebug (token bp4a; 22.x era ap2a).
+- KERNEL e o bloqueio principal: Android 16 exige eBPF nivel 5.4; LineageOS so
+  shipa backports 1:1 ate 4.14; aparelhos 4.4/4.9 ficam capados no 22.2 oficial.
+  Porte real 4.9->23.2 (Pixel 3a) precisou: MADV_WIPEONFORK (4.14+, bionic aborta
+  sem), cpuset_v2_mode (4.17+, init fatal sem), SELinux allowxperm (policy 0x03).
+  Ou seja: kernel a01q 4.9 precisa backports serios, nao so config. (Mi439/Palm
+  mostram que da, mas com trabalho de kernel - nao e gratis.)
+- VINTF: FCM 202504 novo, mas NAO bumpar target-level/shipping API: manter FCM
+  original (Android 12 = nivel 6) mantem HALs HIDL/blobs legais. Auditar manifest:
+  HIDL power-stats/health-storage sumiram de todas as matrizes no 16.
+- Sepolicy 202404->202504, genfs labels versionados; churn anual esperado.
+- Build: Android.mk quase banido, converter modulos device/vendor pra Android.bp;
+  copiar common tree 23.2 que funciona > patchear 22.2. VNDK ja era (15): shims
+  hardware/lineage/compat (ex. libtinyxml2-v34 quebrou camera blob no porte 4.9).
+- Remover start precoce de netd no init rc: Android 16 sobe netd em bpf-progs-loaded.
+- 16KB page size: nao-problema pra legacy 4KB.
+- Primeiro boot 16 faz upgrade de /data; downgrade pra 22.2 no mesmo data falha.
