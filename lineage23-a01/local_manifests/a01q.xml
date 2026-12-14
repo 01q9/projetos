@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+  <!-- LineageOS 23 unofficial a01q - local manifest skeleton, UNTESTED -->
+  <!-- Fill remotes/paths after confirming exact LOS22 trees (see PLANO.md) -->
+  <remote name="github" fetch="https://github.com/" />
+  <!-- <project path="device/samsung/a01q" name="TODO/android_device_samsung_a01q" remote="github" revision="lineage-22" /> -->
+  <!-- <project path="vendor/samsung/a01q" name="TODO/android_vendor_samsung_a01q" remote="github" revision="lineage-22" /> -->
+  <!-- <project path="kernel/samsung/a01q" name="ifoodplayer/android_kernel_samsung_a01q" remote="github" revision="TODO" /> -->
+</manifest>
