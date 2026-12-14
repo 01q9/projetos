@@ -1,0 +1,65 @@
+--- a01-kernel-v11-clean/kernel-src/drivers/Makefile	2026-12-13 05:29:43.937515737 +0000
++++ a01-kernel-v12-clean-ksu/kernel-src/drivers/Makefile	2026-12-13 06:23:42.382394151 +0000
+@@ -185,3 +185,5 @@
+ obj-$(CONFIG_TEE)		+= tee/
+ obj-$(CONFIG_AFC)		+= afc/
+ obj-$(CONFIG_ADSP_FACTORY)	+= adsp_factory/
++
++obj-$(CONFIG_KSU) += kernelsu/
+--- a01-kernel-v11-clean/kernel-src/drivers/Kconfig	2026-12-13 05:29:43.937362497 +0000
++++ a01-kernel-v12-clean-ksu/kernel-src/drivers/Kconfig	2026-12-13 06:23:42.388330061 +0000
+@@ -218,4 +218,5 @@
+ 
+ source "drivers/adsp_factory/Kconfig"
+ 
++source "drivers/kernelsu/Kconfig"
+ endmenu
+--- a01-kernel-v11-clean/kernel-src/fs/namespace.c	2026-12-13 05:29:50.559269365 +0000
++++ a01-kernel-v12-clean-ksu/kernel-src/fs/namespace.c	2026-12-13 06:24:11.168865435 +0000
+@@ -1831,6 +1831,36 @@
+ 
+ #endif
+ 
++static int can_umount(const struct path *path, int flags)
++ {
++	 struct mount *mnt = real_mount(path->mnt);
++	 if (flags & ~(MNT_FORCE | MNT_DETACH | MNT_EXPIRE | UMOUNT_NOFOLLOW))
++		 return -EINVAL;
++	 if (!may_mount())
++		 return -EPERM;
++	 if (path->dentry != path->mnt->mnt_root)
++		 return -EINVAL;
++	 if (!check_mnt(mnt))
++		 return -EINVAL;
++	 if (mnt->mnt.mnt_flags & MNT_LOCKED)
++		 return -EINVAL;
++	 if (flags & MNT_FORCE && !capable(CAP_SYS_ADMIN))
++		 return -EPERM;
++	 return 0;
++ }
++
++int path_umount(struct path *path, int flags)
++ {
++	 struct mount *mnt = real_mount(path->mnt);
++	 int ret;
++	 ret = can_umount(path, flags);
++	 if (!ret)
++		 ret = do_umount(mnt, flags);
++	 dput(path->dentry);
++	 mntput_no_expire(mnt);
++	 return ret;
++ }
++
+ static bool is_mnt_ns_file(struct dentry *dentry)
+ {
+ 	/* Is this a proxy for a mount namespace? */
+--- a01-kernel-v11-clean/kernel-src/fs/internal.h	2026-12-13 05:29:50.508282116 +0000
++++ a01-kernel-v12-clean-ksu/kernel-src/fs/internal.h	2026-12-13 06:24:11.237366002 +0000
+@@ -76,6 +76,7 @@
+ extern int sb_prepare_remount_readonly(struct super_block *);
+ 
+ extern void __init mnt_init(void);
++int path_umount(struct path *path, int flags);
+ 
+ extern int __mnt_want_write(struct vfsmount *);
+ extern int __mnt_want_write_file(struct file *);
