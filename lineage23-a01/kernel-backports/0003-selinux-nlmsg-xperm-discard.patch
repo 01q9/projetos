@@ -1,0 +1,63 @@
+From: Muse (prep, unverified)
+Subject: [PATCH 3/3] selinux: parse and discard nlmsg allowxperm (spec 0x03)
+
+Android 16 sepolicy carries allowxperm ...:netlink_route_socket
+nlmsg {...} (upstream d1d991efaf34, spec byte 0x03).  This 4.9 tree
+only knows ioctl xperms (0x01/0x02, POLICYDB_VERSION_MAX=30).  At
+policyvers 30 the old code treats 0x03 as an ioctl driver byte and
+does not consume the driver byte, desyncing the policy stream.
+
+Consume driver+perms and discard the rule, warn once.  Do NOT bump
+POLICYDB_VERSION_MAX to 33 here: 31=infiniband ocons, 32=glblub,
+33=compressed filename transitions change the binary format this
+parser cannot read, and secilc targets the kernel-reported version.
+
+SECURITY: discard = no nlmsg-type granularity; the coarse base allow
+still applies (e.g. netdomain keeps all nlmsg types).  Bring-up only.
+Real fix is full nlmsg xperm enforcement in netlink_send, or stripping
+the rules from sepolicy.  UNVERIFIED: not compiled, not booted.
+--- a/security/selinux/ss/avtab.h
++++ b/security/selinux/ss/avtab.h
+@@ -58,6 +58,7 @@
+ /* These are not flags. All 256 values may be used */
+ #define AVTAB_XPERMS_IOCTLFUNCTION	0x01
+ #define AVTAB_XPERMS_IOCTLDRIVER	0x02
++#define AVTAB_XPERMS_NLMSG		0x03
+ 	/* extension of the avtab_key specified */
+ 	u8 specified; /* ioctl, netfilter, ... */
+ 	/*
+--- a/security/selinux/ss/avtab.c
++++ b/security/selinux/ss/avtab.c
+@@ -552,6 +552,32 @@
+ 			printk(KERN_ERR "SELinux: avtab: truncated entry\n");
+ 			return rc;
+ 		}
++		if (xperms.specified == AVTAB_XPERMS_NLMSG) {
++			/*
++			 * Android 16 sepolicy: allowxperm ... nlmsg {...}.
++			 * This 4.9 kernel has no nlmsg xperm enforcement.
++			 * Consume driver byte + 256-bit perms and DISCARD the
++			 * rule so policy load does not desync/fail.  The base
++			 * allow (with the coarse nlmsg perm) still applies, so
++			 * this is bring-up only, NOT equivalent enforcement.
++			 */
++			pr_warn_once("SELinux: discarding nlmsg allowxperm rule (no enforcement on this kernel)\n");
++			rc = next_entry(&xperms.driver, fp, sizeof(u8));
++			if (rc)
++				return rc;
++			rc = next_entry(buf32, fp,
++					sizeof(u32)*ARRAY_SIZE(xperms.perms.p));
++			if (rc)
++				return rc;
++			return 0;
++		}
++		if (xperms.specified != AVTAB_XPERMS_IOCTLFUNCTION &&
++		    xperms.specified != AVTAB_XPERMS_IOCTLDRIVER &&
++		    vers != POLICYDB_VERSION_XPERMS_IOCTL) {
++			printk(KERN_ERR "SELinux: avtab: unknown xperm spec 0x%02x\n",
++			       xperms.specified);
++			return -EINVAL;
++		}
+ 		if (avtab_android_m_compat ||
+ 			    ((xperms.specified != AVTAB_XPERMS_IOCTLFUNCTION) &&
+ 			    (xperms.specified != AVTAB_XPERMS_IOCTLDRIVER) &&
