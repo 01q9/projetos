@@ -1,0 +1,2 @@
+# TODO: gerar a partir do LOS22 rodando / zip da ROM (extract-files).
+# Nenhum blob listado ainda - sem isso nao ha vendor tree.
