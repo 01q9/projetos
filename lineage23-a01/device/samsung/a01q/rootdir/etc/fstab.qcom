@@ -1,0 +1,8 @@
+# TODO: replace with fstab extracted from running LOS22 /vendor/etc/fstab.qcom
+# Placeholder only - DO NOT FLASH with this.
+/dev/block/bootdevice/by-name/system /system ext4 ro,barrier=1 wait,avb
+/dev/block/bootdevice/by-name/vendor /vendor ext4 ro,barrier=1 wait
+/dev/block/bootdevice/by-name/userdata /data ext4 nosuid,nodev,noatime,discard wait,check,encryptable=footer
+/dev/block/bootdevice/by-name/cache /cache ext4 nosuid,nodev,noatime wait,check
+/dev/block/bootdevice/by-name/boot /boot emmc defaults
+/dev/block/bootdevice/by-name/recovery /recovery emmc defaults
