@@ -135,3 +135,19 @@ Degrau 4 — Checklist ordenado: boot → tela/toque → Wi-Fi → áudio → c�
   se display HAL esperar reserved_size. Audio: manter HIDL 6.0/7.x wrapper legado.
 - Leitura A01: (1) eBPF 5.4 no 4.9, (2) 3 patches boot A16, (3) tree mithorium-common
   + blobs Samsung Android 12 + shims VNDK. Low-RAM: Go/sem GApps, margem zero.
+
+## Adendo arvores a01q reais (helper, 2026-12-13) - CORRECAO IMPORTANTE
+- EXISTEM arvores lineage-22.2 (Android 15): Axel37733, sobre ifoodplayer.
+  device: github.com/Axel37733/android_device_samsung_a01q (20/21/22.2, "Vendor VNDK32 Booted")
+  vendor: github.com/Axel37733/android_vendor_samsung_a01q (vendor-tree, 22.2)
+  kernel: github.com/Axel37733/android_kernel_samsung_msm8937 (20/21/22.2, base 4.9)
+  LOS22 do aparelho quase certamente deriva desse trio.
+- Experimental: Axel37733 kernel 4.19 A01/M01 branch lineage-24 (nao verificado).
+  Se 4.19 bootar, eBPF backport fica muito mais viavel que no 4.9.
+- ifoodplayer original: device 17.1/19.1/20, vendor proprietary 10-64/12.1-64/13-64,
+  kernel 17.1/19.1/KernelSU (base dos kernels v11-v13). TWRP: smiley9000 tree.
+- Issue conhecido 22.2: patch ClatCoordinator ou system_server aborta verifyClatPerms
+  no 4.9; commit recente remove patch contradizendo README - verificar antes de buildar.
+- Plataforma: arm_binder64 / VNDK32 (apps 32-bit, binder 64); vendor *-64 e
+  64-bit-ificacao comunitaria. Confirmar ABI real no aparelho antes do BoardConfig.
+- Sem lista publica works/broken da 22.2 alem de "boota VNDK32".
