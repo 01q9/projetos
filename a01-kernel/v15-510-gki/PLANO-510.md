@@ -1,0 +1,168 @@
+# Kernel 5.10 pro Galaxy A01 (a01q/SDM439) — plano e viabilidade
+
+Autorizado pela Lizi em 2026-12-15 20:22 -03, por diversão, não pro dia a dia.
+20 helpers invocados; 11 entregaram de primeira, 9 caíram em rate-limit (429)
+e as frentes que faltavam foram re-disparadas em lote menor e entregaram.
+Nada foi flashado, nada no aparelho foi tocado. Sem backup TWRP novo
+(o do SD foi perdido em 2026-12-14), flash continua proibido.
+
+## Veredito honesto
+
+**GKI estrito (Image genérica + vendor modules contra KMI): não.**
+Não existe árvore 5.10 downstream pra SDM439/MSM8937/SDM429/MSM8953 —
+nem Qualcomm, nem Xiaomi, nem Samsung, nem comunidade. O teto da família
+é 4.9 downstream e 4.19 comunitário (Mi8937/Mi439, com issues). 5.10
+Qualcomm só existe de SM8450 pra cima. Nenhum precedente de GKI 5.10
+usável em aparelho pré-GKI foi encontrado.
+
+**5.10 monolítico pragmático (ACK android13-5.10 + drivers built-in,
+sem fingir KMI): é o circo viável.** Base `android13-5.10` do common
+puro (MGLRU importa num aparelho de 2GB; KMI irrelevante sem módulos
+externos), `msm-5.10` da Qualcomm só como doador/referência. Tudo `=y`,
+ramdisk único no boot.img header v2 de sempre, sem vendor_boot/init_boot
+(o ABL do A01 não lê essas partições; criar seria espaço morto).
+
+## Por que é difícil (síntese dos helpers)
+
+1. **A cola do SoC não existe no 5.10.** GCC, pinctrl, RPMCC/RPMPD, DTS
+   do MSM8937/SDM439 só entraram no mainline em 2023–2026 (gcc-msm8917
+   estendido; SDM439 é o elo mais tardio, GCC proposto em 2025-11).
+   No 5.10 upstream nem `msm8953.dtsi` existia (entrou no 5.18).
+   Sem clocks/regulators descritos, nem o `sdhci-msm` faz probe e o
+   init não monta /data. Caminho: backportar a cola da árvore
+   `msm89x7-mainline` (ativa, cobre 8917/8937/8940/SDM429/SDM439/QM215,
+   branch msm89x7/7.1.3) adaptando drift de API, ou portar DTS/clk/
+   pinctrl do 4.9 Samsung. Cherry-pick limpo não é.
+2. **DTB/DTBO stock não reaproveita direto.** Bindings downstream
+   (`qcom,gcc-sdm439`, `qcom,msm8937-pinctrl`, `qcom,rpm-smd`,
+   `qcom,qsmmu-v500`, `qcom,hsusb-otg`) não casam com mainline.
+   DTB stock vira fonte de dados (endereços, GPIOs, tensões,
+   reserved-memory literal — essa parte sobrevive) pra escrever DTS
+   novo. DTBO tem que ser regerado mantendo msm-id/board-id, ou o
+   overlay não aplica. Primeira tentativa de boot: DTB+DTBO stock
+   intocados só como teste de isolamento, sabendo que bindings não
+   casam.
+3. **Display/GPU:** tela acesa é plausível, Android gráfico é outro
+   projeto. Caminho viável é DRM/msm MDP5 + DSI + freedreno GLES
+   (a5xx/Adreno 505 coberto; Turnip/Vulkan é só a6xx+, sem planos
+   pra a5xx). Transplantar MDSS fbdev+KGSL do 4.9 esbarra em
+   ION→dma-heap, fences, IOMMU (<10–15%). KGSL existe no msm-5.10
+   mas mira a6xx/a7xx, sem target SDM439. Marco realista inicial:
+   fbcon/KMS com renderização por software (50–70% com trabalho de
+   DT/painel), bootanimation 20–35%, UI utilizável 10–20%.
+   Há relato experimental no próprio A01 (cheip-os) com display
+   720×1520 + backlight via KMS software, GPU desligada, SMP
+   instável — o painel acende; o gargalo é GPU/Android.
+4. **Periféricos:** WiFi via `wcn36xx` + firmware PRONTO (scan/DHCP/
+   HTTPS já verificados experimentalmente no A01; qcacld NÃO é
+   substituto do Prima/PRONTO). Áudio: ALSA upstream não casa com
+   Audio HAL; portar techpack downstream ou deixar morto no
+   bring-up. Câmera: morre salvo portar stack downstream inteiro
+   (pior custo/benefício). Sensores ADSP: morrem sem ponte nova.
+   **Charging PMI632 é prioridade máxima pós-boot** (qpnp-smb5/qg
+   downstream ou backport upstream recente; sem isso, bateria/
+   health/OTG não confiáveis).
+5. **ION é a quebra concreta de userspace:** android12-5.10 desligou
+   CONFIG_ION (dma-buf heaps). Blobs de gralloc/câmera/display que
+   abrem /dev/ion quebram. No monolítico dá pra reativar/portar ION
+   (perde compliance, mantém blob) — provavelmente necessário.
+6. **Samsung-ismos:** segurança Samsung (DEFEX/PROCA/FIVE/UH/RKP)
+   ninguém porta; todo port desliga e usa SELinux permissive no
+   bring-up. O que precisa respeitar é o boot chain: header v2
+   idêntico (page 2048, name=msm8937), footer AVB recalculado como
+   no repack v13/v14, DTBO/vbmeta/prism/optics stock, cmdline
+   intacta (bootdevice=7824900.sdhci, selinux=permissive,
+   hardware=qcom). Watchdog sem pet = bite em ~12s e ABL estaciona
+   em fastboot — sintoma igual ao loop v7–v10. Portar/stubar
+   sec_debug/sec_reboot/sec_param e watchdog cedo.
+7. **Cegueira de bring-up:** sem UART, cada falha é chute; logo da
+   Samsung é do bootloader e não prova kernel vivo. Marco real é
+   evidência de execução (pstore/ramoops, USB enumerando, vibração).
+
+## O que o 5.10 destrava
+
+eBPF nível 5.4+ nativo (bpfloader/netd do Android 15/16 sem backport;
+no 4.9 faltam hooks cgroup connect/recvmsg/sendmsg e o resto do
+delta), MGLRU (android13-5.10), statx/clone3/openat2/mount_setattr/
+io_uring nativos, path_umount nativo (≥5.9, elimina backport do
+KernelSU). Kernel novo não sobe FCM nem HAL: VINTF continua cobrando
+o vendor velho, e uname 5.10 faz o VINTF cobrar CONFIG_ de kernel
+FCM 6 — usar gki_defconfig como base e somar SDM439 `=y`, não portar
+o defconfig 4.9 cru.
+
+## KernelSU
+
+Built-in (`CONFIG_KSU=y`), KernelSU-Next branch principal v3.4.2,
+manager v3.4.2 da mesma release — troca de manager obrigatória na
+prática, e rollback 5.10→4.9 exige reinstalar manager v3.2.0.
+LKM pré-compilado só funciona com KMI preservada, que o monolítico
+não tem. SUSFS depois, não junto. Primeiro root puro bootando.
+
+## Estimativa honesta (1 pessoa + IA, ritmo diversão)
+
+| Marco | Esforço acumulado | Chance no orçamento |
+|---|---|---|
+| Compila a Image | 4–12 h | 90–95% |
+| Kernel vivo de verdade (log pstore/USB) | 30–100 h | 40–55% |
+| Chega no init/ramdisk | 100–300 h | 20–30% (monolítico: 35–50% plausível) |
+| Android sobe (boot_completed capenga) | 400–900 h | 5–10% |
+| Tela utilizável + WiFi juntos | 700–1.500 h+ | 2–5% |
+
+Compilar é o marco falso: Image genérica compila e não prova nada.
+O salto init→Android é onde provavelmente morre (HALs/blobs esperando
+interfaces do 4.9).
+
+## Primeiro degrau executado (2026-12-15)
+
+- Árvore clonada shallow: `common-android13-5.10/`, branch
+  `android13-5.10-lts`, commit `3a8c2a13132345bd4635d207f13e53524d4f1cb1`
+  (2026-12-02, Merge 5.10.276), 1,3 GB em disco.
+- Inspeção: VERSION 5.10.276; `gki_defconfig` presente; **zero**
+  suporte msm8937/sdm439/msm8953 em DTS/clk/pinctrl (confirmado por
+  grep) — exatamente como os helpers previram.
+- Tentativa de `make O=out ARCH=arm64 LLVM=1 gki_defconfig`:
+  **falhou** com erro exato `/bin/sh: 1: flex: not found`
+  (scripts/kconfig/lexer.lex.c, Error 127). VM não tem flex/bison
+  e apt não tem candidato (listas vazias). Log em build-attempt.log.
+- Toolchain certo é o clang prebuilt do manifest (família
+  clang-r416183b/12.0.5 no android12-5.10; conferir o pin do
+  android13-5.10), não o clang 23 do sistema. Build enxuto sem
+  LTO/CFI/debug: 25–50 min, pico 3–6 GB — cabe na VM. gki_defconfig
+  stock com LTO+CFI: link estoura a RAM, evitar.
+
+## Plano em degraus
+
+0. **Toolchain** (próximo passo): obter flex/bison + clang prebuilt
+   pinado, gerar .config a partir de gki_defconfig com fragmento
+   `a01q-510.fragment` (LTO/CFI/debug off), compilar Image genérica.
+   Marco falso, mas destrava o ciclo.
+1. **Cola do SoC:** backportar gcc-msm8917/pinctrl-msm8917/rpmpd/
+   TSENS/DTS da msm89x7-mainline pra base 5.10; DTS do A01 minerando
+   dados do DTB stock (panel, touch, PM8953/PMI632, reserved-memory).
+2. **Boot mínimo:** sdhci-msm + eMMC, watchdog pet, ramoops/pstore,
+   USB ChipIdea+PHY HS pra adb. Empacotar com repack estilo v13
+   (header v2, AVB recalculado, ramdisk/DTB/DTBO stock no primeiro
+   teste de isolamento). **Flash só com backup TWRP novo fora do SD
+   formatado, bateria >50%, ordem explícita da Lizi.**
+3. **Tela:** MDP5+DSI+panel, fbcon/KMS software. GPU freedreno depois.
+4. **WiFi wcn36xx + charging PMI632.** Áudio downstream se sobrar fôlego.
+5. **Android:** ION reativado ou troca de HALs gráficos
+   (drm_hwcomposer+minigbm+Mesa), limpeza de insmod .ko 4.9 do
+   init.rc, SELinux permissive → enforcing muito depois.
+6. **KernelSU-Next v3.4.2 built-in** só com kernel bootando; manager
+   trocado junto, APKs dos dois managers guardados offline.
+
+Rollback em qualquer degrau: TWRP restore só boot (v13/v14 img no
+GitHub releases e na VM), bateria >50%. Nunca Magisk nos kernels do
+A01. Manager v3.2.0 continua sendo o par dos kernels 4.9.
+
+## Fontes principais
+
+- GKI/KMI/vendor_boot: source.android.com/docs/core/architecture/kernel/generic-kernel-image, stable-kmi, partitions/vendor-boot-partitions
+- Sem árvore 5.10 SDM439: github.com/MiCode/Xiaomi_Kernel_OpenSource (olive-q-oss), lineageos.org/Changelog-32 (SM8450=5.10)
+- Mainline família: github.com/msm89x7-mainline/linux; LWN 1018348 (MSM8937 inicial 2025), 1052248 (MSS)
+- A01 experimental: github.com/cheipstudio-cmyk/cheip-os/issues/264; wiki.postmarketos.org/wiki/Samsung_Galaxy_A01_(samsung-a01q)
+- Display/GPU: docs.mesa3d.org/drivers/freedreno.html (Turnip a6xx+)
+- WiFi: wireless.docs.kernel.org wcn36xx
+- KernelSU-Next: github.com/KernelSU-Next/KernelSU-Next/releases
+- Samsung low-end: A12s 5.10 github.com/rsuntk/android_kernel_samsung_a12s-5.10 (com vendor novo, fora da ROM estável); A02s mainline wiki.nura.eco
