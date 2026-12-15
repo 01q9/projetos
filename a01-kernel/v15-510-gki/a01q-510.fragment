@@ -1,0 +1,36 @@
+# Fragmento inicial proposto pro kernel 5.10 monolítico do A01 (a01q/SDM439)
+# Base: gki_defconfig do common android13-5.10-lts. NÃO testado, NÃO compilado ainda.
+# Objetivo do degrau 0: compilar Image genérica enxuta na VM 4vCPU/7.8GB.
+
+# Build viável na VM: sem LTO/CFI/debug (link LTO estoura a RAM; CFI quebra código portado)
+CONFIG_LTO_NONE=y
+# CONFIG_LTO_CLANG is not set
+# CONFIG_CFI_CLANG is not set
+# CONFIG_DEBUG_INFO is not set
+# CONFIG_KASAN is not set
+# CONFIG_UBSAN is not set
+
+# Monolítico: KMI irrelevante, sem trim de símbolos, sem assinatura forçada de módulo
+# CONFIG_TRIM_UNUSED_KSYMS is not set
+# CONFIG_MODULE_SIG_FORCE is not set
+
+# Userspace LineageOS 22 espera: eBPF, binderfs, PSI (gki_defconfig já traz; manter)
+CONFIG_BPF_SYSCALL=y
+CONFIG_CGROUP_BPF=y
+CONFIG_PSI=y
+CONFIG_ANDROID_BINDERFS=y
+
+# ION: blobs velhos abrem /dev/ion; reativar/portar é decisão do degrau Android,
+# registrado aqui pra não esquecer. Não ligar antes de existir o driver portado.
+# CONFIG_ION=y
+
+# SoC SDM439: NÃO existe no 5.10 (gcc/pinctrl/DTS são backport da msm89x7-mainline).
+# Quando a cola entrar, os símbolos esperados são da família msm8917:
+# CONFIG_ARCH_QCOM=y
+# CONFIG_COMMON_CLK_QCOM=y
+# CONFIG_PINCTRL_MSM8917=y
+# CONFIG_MMC_SDHCI_MSM=y
+# CONFIG_USB_CI_HDRC=y
+# CONFIG_PHY_QCOM_USB_HS=y
+# CONFIG_DRM_MSM=y
+# CONFIG_WCN36XX=y
