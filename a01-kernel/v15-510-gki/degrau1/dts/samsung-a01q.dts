@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Samsung Galaxy A01 (a01q/SM-A015M) — SDM439, degrau 1 kernel 5.10.
+ * Cola do SoC apenas: GCC/RPMCC/RPMPD/pinctrl/watchdog. Periféricos
+ * (eMMC/SD/UART/USB/SPMI filhos) nascem disabled no sdm439.dtsi e
+ * ligam no degrau 2, um a um. NÃO testado, NÃO flashar sem backup
+ * TWRP novo fora do SD formatado, bateria >50% e ordem da Lizi.
+ * qcom,board-id omitido de propósito: DTBO stock tem 9 overlays
+ * board-id <0xb 0xf1..0xf9> (SM-A015F) e o da placa SM-A015M da
+ * Lizi não foi confirmado — não inventar.
+ */
+/dts-v1/;
+
+#include "sdm439.dtsi"
+
+/ {
+	model = "Samsung Galaxy A01";
+	compatible = "samsung,a01q", "qcom,sdm439";
+	qcom,msm-id = <353 0>;
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+	};
+
+	/* 2 GiB: aparelho conhecido da Lizi; ABL pode corrigir o reg.
+	 * Variantes de RAM do A01 existem — confirmar antes de boot. */
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x0 0x80000000 0x0 0x80000000>;
+	};
+};
