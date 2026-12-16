@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * SDM439 SoC device tree — delta sobre msm8937.dtsi, mínimo da cola
+ * pro degrau 1 (kernel 5.10, Galaxy A01/a01q).
+ *
+ * Degrau 1 integrado; NÃO testado em aparelho. O DTS da placa inclui ESTE arquivo:
+ *
+ *	#include "sdm439.dtsi"
+ *	/ { model = "Samsung Galaxy A01";
+ *	    compatible = "samsung,a01q", "qcom,sdm439"; ... };
+ *
+ * O que o SDM439 muda em relação ao MSM8937, com o que dá pra
+ * afirmar hoje:
+ *  - GCC: compatible próprio qcom,gcc-sdm439 (binding
+ *    gcc-msm8953.yaml; tabela própria no gcc-msm8917.c — NÃO reusar
+ *    a tabela MSM8937 "porque é parecido").
+ *  - reserved-memory: valores literais do FDT[1] SDM439 do DTB
+ *    stock do A01 (DEGRAU1-DTS-MINERACAO.md). Diferem do FDT[0]
+ *    MSM8953 carona (modem 90M vs 80M etc.) — usar estes.
+ *  - qcom,msm-id = <353 0>: só importa se o boot continuar passando
+ *    por ABL+DTBO; sem overlay é documentação. Manter até a
+ *    estratégia DTB/DTBO fechar (PLANO-510.md).
+ *
+ * O que NÃO muda aqui por falta de fonte (perguntas abertas, não
+ * chute): rpmcc/smd-rpm/rpmpd/pinctrl/tsens do SDM439 não têm
+ * compatible próprio confirmado — ficam os do MSM8937/MSM8953 do
+ * msm8937.dtsi até a frente de cada driver fechar. Se o SDM439
+ * usar rpmcc-msm8940/sdm429, o override entra neste arquivo.
+ */
+
+#include "msm8937.dtsi"
+
+/ {
+	compatible = "qcom,sdm439";
+	qcom,msm-id = <0x161 0x00>; /* 353 */
+
+	reserved-memory {
+		/*
+		 * Fixas: removed-dma-pool + no-map, literais do
+		 * stock. Não "arrumar" endereço/tamanho: modem/
+		 * adsp/wcnss firmware carrega exatamente aqui.
+		 * splash: stock não tem compatible nem no-map
+		 * (reg 0x90000000 apesar do nome @83000000);
+		 * mantido literal — TODO decidir no-map quando
+		 * display/cont-splash entrar.
+		 */
+		other_ext_mem: other-ext@85b00000 {
+			compatible = "removed-dma-pool";
+			no-map;
+			reg = <0x0 0x85b00000 0x0 0xd00000>;
+		};
+
+		modem_mem: modem@86800000 {
+			compatible = "removed-dma-pool";
+			no-map;
+			reg = <0x0 0x86800000 0x0 0x5a00000>;
+		};
+
+		adsp_fw_mem: adsp-fw@8c200000 {
+			compatible = "removed-dma-pool";
+			no-map;
+			reg = <0x0 0x8c200000 0x0 0x1400000>;
+		};
+
+		wcnss_fw_mem: wcnss-fw@8d600000 {
+			compatible = "removed-dma-pool";
+			no-map;
+			reg = <0x0 0x8d600000 0x0 0x700000>;
+		};
+
+		splash_mem: splash@90000000 {
+			reg = <0x0 0x90000000 0x0 0x1400000>;
+		};
+
+		/*
+		 * Dinâmicas: shared-dma-pool/reusable literais do
+		 * stock. Atenção ao custo: secure 112M + qseecom
+		 * 16M + qseecom-ta 16M + venus 8M + gpu 8M + adsp
+		 * 4M + mem-dump 4M = 168M de carveout dinâmico num
+		 * aparelho de 2 GiB. Manter no bring-up (firmware/
+		 * TZ espera); enxugar é decisão posterior com
+		 * medição, não agora. mem_dump size no stock é
+		 * <0x400000> de 1 célula — normalizado pra 2.
+		 */
+		venus_mem: venus {
+			compatible = "shared-dma-pool";
+			reusable;
+			alloc-ranges = <0x0 0x80000000 0x0 0x10000000>;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x800000>;
+		};
+
+		secure_mem: secure {
+			compatible = "shared-dma-pool";
+			reusable;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x7000000>;
+		};
+
+		qseecom_mem: qseecom {
+			compatible = "shared-dma-pool";
+			reusable;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x1000000>;
+		};
+
+		qseecom_ta_mem: qseecom-ta {
+			compatible = "shared-dma-pool";
+			reusable;
+			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x1000000>;
+		};
+
+		adsp_mem: adsp {
+			compatible = "shared-dma-pool";
+			reusable;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x400000>;
+		};
+
+		mem_dump_mem: mem-dump {
+			compatible = "shared-dma-pool";
+			reusable;
+			size = <0x0 0x400000>;
+		};
+
+		/* degrau 2: cluster debug DTBO literal (ramoops stock) */
+		sec_debug_mem: sec-debug@9f000000 {
+			compatible = "removed-dma-pool"; no-map;
+			reg = <0x0 0x9f000000 0x0 0x900000>;
+		};
+		ss_plog_mem: ss-plog@9f900000 {
+			compatible = "ss_plog"; no-map;
+			reg = <0x0 0x9f900000 0x0 0x200000>;
+		};
+		ramoops_mem: ramoops@9fb00000 {
+			compatible = "ramoops";
+			reg = <0x0 0x9fb00000 0x0 0x100000>;
+			record-size = <0x40000>; console-size = <0x40000>;
+			ftrace-size = <0x40000>; pmsg-size = <0x40000>;
+			status = "okay";
+		};
+
+		gpu_mem: gpu {
+			compatible = "shared-dma-pool";
+			reusable;
+			alloc-ranges = <0x0 0x80000000 0x0 0x10000000>;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x800000>;
+		};
+	};
+};
+
+&gcc {
+	compatible = "qcom,gcc-sdm439";
+};
+
+/* Reconciliado na integração degrau 1 (frentes rpmcc/regulators):
+ * SDM439 não tem rpmcc próprio — usa a tabela do SDM429;
+ * RPMPD tem desc própria (VDDMD=SMPA1), não a do MSM8953. */
+&rpmcc {
+	compatible = "qcom,rpmcc-sdm429", "qcom,rpmcc";
+};
+
+&rpmpd {
+	compatible = "qcom,sdm439-rpmpd";
+};
