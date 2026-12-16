@@ -1,0 +1,2772 @@
+diff --git a/Documentation/devicetree/bindings/mfd/qcom,spmi-pmic.txt b/Documentation/devicetree/bindings/mfd/qcom,spmi-pmic.txt
+index 79367a43b..225859340 100644
+--- a/Documentation/devicetree/bindings/mfd/qcom,spmi-pmic.txt
++++ b/Documentation/devicetree/bindings/mfd/qcom,spmi-pmic.txt
+@@ -33,7 +33,9 @@ Required properties:
+                    "qcom,pmi8950",
+                    "qcom,pm8998",
+                    "qcom,pmi8998",
++                   "qcom,pm8953",
+                    "qcom,pm8005",
++                   "qcom,pmi632",
+                    or generalized "qcom,spmi-pmic".
+ - reg:             Specifies the SPMI USID slave address for this device.
+                    For more information see:
+diff --git a/Documentation/devicetree/bindings/pinctrl/qcom,pmic-gpio.txt b/Documentation/devicetree/bindings/pinctrl/qcom,pmic-gpio.txt
+index c3d191438..c441a93ff 100644
+--- a/Documentation/devicetree/bindings/pinctrl/qcom,pmic-gpio.txt
++++ b/Documentation/devicetree/bindings/pinctrl/qcom,pmic-gpio.txt
+@@ -29,6 +29,8 @@ PMIC's from Qualcomm.
+ 		    "qcom,pm8150b-gpio"
+ 		    "qcom,pm6150-gpio"
+ 		    "qcom,pm6150l-gpio"
++		    "qcom,pm8953-gpio"
++		    "qcom,pmi632-gpio"
+ 
+ 		    And must contain either "qcom,spmi-gpio" or "qcom,ssbi-gpio"
+ 		    if the device is on an spmi bus or an ssbi bus respectively
+diff --git a/Documentation/devicetree/bindings/power/supply/qcom,pmi632-charger.yaml b/Documentation/devicetree/bindings/power/supply/qcom,pmi632-charger.yaml
+new file mode 100644
+index 000000000..79f7f3156
+--- /dev/null
++++ b/Documentation/devicetree/bindings/power/supply/qcom,pmi632-charger.yaml
+@@ -0,0 +1,165 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/power/supply/qcom,pmi632-charger.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Qualcomm PMI632 SMB5 battery charger
++
++maintainers:
++  # TODO(degrau4): placeholder de rascunho; trocar por mantenedor real
++  # antes de qualquer submissao/integracao. Nao e endereco de ninguem.
++  - TODO Degrau4 A01 <todo@example.com>
++
++description: |
++  RASCUNHO (degrau 4, kernel 5.10 do Galaxy A01) - nao existe no ACK
++  common-android13-5.10 nem no mainline: o PMI632 e um charger SMB5
++  (SPMI, SID 2 no A01) sem binding/driver mainline; a serie SMB5
++  upstream cobre PM7250B/PM8150B, nao PMI632. Este binding descreve a
++  extensao proposta sobre essa base, no estilo de um no unico por
++  periferico SPMI (como o futuro qcom,pmi8998-charger da geracao SMB2,
++  ausente nesta arvore 5.10).
++
++  O no e filho do no SPMI PMIC (qcom,spmi-pmic). "reg" e somente a base
++  do sub-periferico CHGR; o driver deriva os demais sub-perifericos
++  SMB5 por offset fixo a partir dela (DCDC +0x100, BATIF +0x200,
++  USB +0x300, TYPEC +0x500, MISC +0x600), em vez dos sub-nos
++  qcom,chgr/dcdc/batif/usb/typec/misc do binding downstream
++  qcom,qpnp-smb5. O bloco TYPEC existe no silicio, mas placas
++  micro-USB (caso do A01, sem USB-PD) nao o usam para carregar: a
++  deteccao e BC1.2/APSD via D+/D-.
++
++  Limites eletricos da bateria (tensao/corrente de carga constante,
++  terminacao, pre-carga) NAO moram aqui: vem do no simple-battery
++  apontado por monitored-battery (bindings/power/supply/battery.yaml).
++  Sem monitored-battery o driver nao tem perfil seguro e nao deve
++  habilitar carga; por isso a propriedade e obrigatoria neste rascunho.
++
++properties:
++  compatible:
++    const: qcom,pmi632-charger
++    description: |
++      Sem fallback para qcom,pm8150b-charger/pm7250b-charger: mesmo IP
++      SMB5, mas parametros eletricos, workarounds e ausencia de PD do
++      PMI632 diferem; fallback silencioso herdaria limites de outro
++      PMIC.
++
++  reg:
++    maxItems: 1
++    description:
++      Endereco base do sub-periferico CHGR no mapa SPMI do PMI632
++      (0x1000). Os demais sub-perifericos sao offsets fixos dele.
++
++  interrupts:
++    minItems: 4
++    maxItems: 4
++    description: |
++      Interrupcoes SPMI (tupla de 4 celulas: SID, periferico, bit,
++      tipo; ver bindings/mfd/qcom,spmi-pmic.txt), na ordem de
++      interrupt-names. Subconjunto minimo do downstream qpnp-smb5
++      (que expoe 8 IRQs por sub-periferico): plug/unplug USB, bat-ov,
++      watchdog e mudanca de ICL. Ampliar so com necessidade do driver.
++
++  interrupt-names:
++    items:
++      - const: usb-plugin
++      - const: bat-ov
++      - const: wdog-bark
++      - const: usbin-icl-change
++
++  io-channels:
++    maxItems: 2
++    description: |
++      Canais do ADC5 do PMI632 (qcom,spmi-adc5) para medir entrada
++      USB: ADC5_USB_IN_I e ADC5_USB_IN_V_16
++      (include/dt-bindings/iio/qcom,spmi-vadc.h).
++
++  io-channel-names:
++    items:
++      - const: usbin_i
++      - const: usbin_v
++
++  monitored-battery:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description:
++      Phandle para o no simple-battery com as caracteristicas e os
++      limites de carga da bateria (battery.yaml).
++
++  input-current-limit-microamp:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description: |
++      Teto de corrente de entrada USB (ICL) da placa, em uA. E teto,
++      nao alvo: APSD/BC1.2 e AICL podem impor menos (ex.: SDP
++      500 mA). Se ausente, o driver deve assumir o default
++      conservador de 500000 uA ate a deteccao provar fonte maior -
++      nunca o teto do silicio (3 A). Nome generico reaproveitado de
++      bq2515x.yaml desta arvore.
++    minimum: 100000
++    maximum: 3000000
++
++  qcom,thermal-mitigation-microamp:
++    $ref: /schemas/types.yaml#/definitions/uint32-array
++    description: |
++      Niveis decrescentes de teto de corrente (uA) por zona termica,
++      do menos para o mais restritivo, no espirito do
++      qcom,thermal-mitigation downstream (la sem unidade no nome;
++      aqui explicita). Opcional e sem default: ausente significa sem
++      mitigacao por DT, o que so e aceitavel com outro teto termico
++      provado. Valores sao da placa/bateria, nunca copiados de
++      placa de referencia.
++    maxItems: 16
++
++  dpdm-supply:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description: |
++      Phandle para o PHY USB que expoe D+/D- para deteccao BC1.2
++      (downstream: dpdm-supply = <&qusb_phy>). Opcional neste
++      rascunho: confirmar com a frente do driver se o APSD do SMB5
++      no PMI632 precisa dessa ligacao ou se resolve internamente.
++
++required:
++  - compatible
++  - reg
++  - interrupts
++  - interrupt-names
++  - monitored-battery
++
++additionalProperties: false
++
++examples:
++  - |
++    #include <dt-bindings/interrupt-controller/irq.h>
++    #include <dt-bindings/iio/qcom,spmi-vadc.h>
++
++    battery: battery {
++        compatible = "simple-battery";
++        voltage-max-design-microvolt = <4400000>;
++        charge-full-design-microamp-hours = <3000000>;
++        constant-charge-current-max-microamp = <1800000>;
++        constant-charge-voltage-max-microvolt = <4400000>;
++        charge-term-current-microamp = <150000>;
++    };
++
++    pmi632_2: pmic@2 {
++        #address-cells = <1>;
++        #size-cells = <0>;
++
++        charger@1000 {
++            compatible = "qcom,pmi632-charger";
++            reg = <0x1000>;
++
++            interrupts = <0x2 0x13 0x4 IRQ_TYPE_EDGE_BOTH>,
++                         <0x2 0x12 0x2 IRQ_TYPE_EDGE_BOTH>,
++                         <0x2 0x16 0x1 IRQ_TYPE_EDGE_RISING>,
++                         <0x2 0x13 0x7 IRQ_TYPE_EDGE_RISING>;
++            interrupt-names = "usb-plugin", "bat-ov",
++                              "wdog-bark", "usbin-icl-change";
++
++            io-channels = <&pmi632_adc ADC5_USB_IN_I>,
++                          <&pmi632_adc ADC5_USB_IN_V_16>;
++            io-channel-names = "usbin_i", "usbin_v";
++
++            monitored-battery = <&battery>;
++            input-current-limit-microamp = <1650000>;
++        };
++    };
+diff --git a/Documentation/devicetree/bindings/power/supply/qcom,pmi632-qg.yaml b/Documentation/devicetree/bindings/power/supply/qcom,pmi632-qg.yaml
+new file mode 100644
+index 000000000..2b00b6049
+--- /dev/null
++++ b/Documentation/devicetree/bindings/power/supply/qcom,pmi632-qg.yaml
+@@ -0,0 +1,152 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/power/supply/qcom,pmi632-qg.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Qualcomm PMI632 QGauge fuel gauge
++
++maintainers:
++  # TODO(degrau4): placeholder de rascunho; trocar por mantenedor real
++  # antes de qualquer submissao/integracao. Nao e endereco de ninguem.
++  - TODO Degrau4 A01 <todo@example.com>
++
++description: |
++  RASCUNHO (degrau 4, kernel 5.10 do Galaxy A01) - nao existe no ACK
++  common-android13-5.10. O fuel-gauge do PMI632 e um QGauge (QG),
++  periferico SPMI proprio, distinto do FG Gen3 (PMI8998/PM660) e do
++  battmgr/GLINK de geracoes novas. A serie upstream qcom_qg (em
++  revisao, fora desta arvore) ja contempla PMI632; este rascunho
++  fixa a forma esperada do no para o backport, alinhada ao no
++  fuel-gauge@4800 ja staged no degrau 1.
++
++  O no e filho do no SPMI PMIC (qcom,spmi-pmic, SID 2 no A01). O
++  estado persistido do gauge mora num SDAM separado (downstream
++  qg-sdam@b100, binding qcom,spmi-sdam ja existente nesta arvore),
++  referenciado por nvmem-cells - nao e sub-no daqui, ao contrario
++  do downstream qcom,qpnp-qg (qgauge@4800 + qg-sdam@b100 aninhados).
++
++  Caracteristicas da bateria (capacidade, OCV x capacidade, tensao
++  minima/maxima, corrente de terminacao) vem do no simple-battery
++  apontado por monitored-battery (battery.yaml), nao de
++  propriedades qcom,qg-* downstream (qcom,qg-iterm-ma,
++  qcom,hold-soc-while-full, qcom,linearize-soc ficam de fora:
++  politica de driver/userspace, nao descricao de hardware).
++
++properties:
++  compatible:
++    const: qcom,pmi632-qg
++    description: |
++      Sem fallback: QG de PM6150/PM7250B e o mesmo bloco, mas
++      parametros e canais de ADC diferem por PMIC; se a serie
++      qcom_qg definir fallback proprio, este rascunho segue a serie.
++
++  reg:
++    maxItems: 1
++    description:
++      Endereco base do periferico QGauge no mapa SPMI do PMI632
++      (0x4800).
++
++  interrupts:
++    minItems: 5
++    maxItems: 5
++    description: |
++      Interrupcoes SPMI (tupla de 4 celulas: SID, periferico, bit,
++      tipo; ver bindings/mfd/qcom,spmi-pmic.txt), na ordem de
++      interrupt-names. Sao as cinco IRQs do downstream
++      qcom,qgauge@4800, sem o prefixo "qg-" nos nomes.
++
++  interrupt-names:
++    items:
++      - const: batt-missing
++      - const: vbat-low
++      - const: vbat-empty
++      - const: fifo-done
++      - const: good-ocv
++
++  io-channels:
++    maxItems: 1
++    description: |
++      Canal do ADC5 do PMI632 (qcom,spmi-adc5) do termistor da
++      bateria: ADC5_BAT_THERM_100K_PU
++      (include/dt-bindings/iio/qcom,spmi-vadc.h, ja presente no ACK).
++
++  io-channel-names:
++    items:
++      - const: bat-therm
++
++  monitored-battery:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description:
++      Phandle para o no simple-battery com capacidade, tabela
++      OCV x capacidade e limites da bateria (battery.yaml).
++
++  power-supplies:
++    $ref: /schemas/types.yaml#/definitions/phandle-array
++    description: |
++      Phandle(s) de quem alimenta a bateria - no A01, o charger
++      PMI632 (qcom,pmi632-charger), nao um no typec. Propriedade
++      generica de bindings/power/supply/power-supply.yaml; e dela
++      que o driver deriva status de carga
++      (power_supply_am_i_supplied).
++    maxItems: 1
++
++  nvmem-cells:
++    $ref: /schemas/types.yaml#/definitions/phandle-array
++    description: |
++      Celula(s) NVMEM no SDAM do QG (qcom,spmi-sdam @0xb100) com o
++      estado persistido do gauge entre boots. Opcional neste
++      rascunho e sem nome de celula fixado: offset/tamanho/nome vem
++      do binding da serie qcom_qg quando ela for portada - nao
++      inventar aqui.
++    maxItems: 1
++
++  nvmem-cell-names:
++    $ref: /schemas/types.yaml#/definitions/string-array
++    maxItems: 1
++
++required:
++  - compatible
++  - reg
++  - interrupts
++  - interrupt-names
++  - monitored-battery
++
++additionalProperties: false
++
++examples:
++  - |
++    #include <dt-bindings/interrupt-controller/irq.h>
++    #include <dt-bindings/iio/qcom,spmi-vadc.h>
++
++    battery: battery {
++        compatible = "simple-battery";
++        voltage-min-design-microvolt = <3400000>;
++        voltage-max-design-microvolt = <4400000>;
++        charge-full-design-microamp-hours = <3000000>;
++        charge-term-current-microamp = <150000>;
++    };
++
++    pmi632_2: pmic@2 {
++        #address-cells = <1>;
++        #size-cells = <0>;
++
++        fuel-gauge@4800 {
++            compatible = "qcom,pmi632-qg";
++            reg = <0x4800>;
++
++            interrupts = <0x2 0x48 0x0 IRQ_TYPE_EDGE_BOTH>,
++                         <0x2 0x48 0x1 IRQ_TYPE_EDGE_BOTH>,
++                         <0x2 0x48 0x2 IRQ_TYPE_EDGE_RISING>,
++                         <0x2 0x48 0x3 IRQ_TYPE_EDGE_RISING>,
++                         <0x2 0x48 0x4 IRQ_TYPE_EDGE_RISING>;
++            interrupt-names = "batt-missing", "vbat-low", "vbat-empty",
++                              "fifo-done", "good-ocv";
++
++            io-channels = <&pmi632_adc ADC5_BAT_THERM_100K_PU>;
++            io-channel-names = "bat-therm";
++
++            monitored-battery = <&battery>;
++            power-supplies = <&pmi632_charger>;
++        };
++    };
+diff --git a/Documentation/devicetree/bindings/regulator/qcom,usb-vbus-regulator.yaml b/Documentation/devicetree/bindings/regulator/qcom,usb-vbus-regulator.yaml
+index 12ed98c28..1e12c6922 100644
+--- a/Documentation/devicetree/bindings/regulator/qcom,usb-vbus-regulator.yaml
++++ b/Documentation/devicetree/bindings/regulator/qcom,usb-vbus-regulator.yaml
+@@ -17,6 +17,7 @@ description: |
+ properties:
+   compatible:
+     enum:
++      - qcom,pmi632-vbus-reg
+       - qcom,pm8150b-vbus-reg
+ 
+   reg:
+diff --git a/arch/arm64/boot/dts/qcom/msm8937.dtsi b/arch/arm64/boot/dts/qcom/msm8937.dtsi
+index 2f607c3f8..cbc07059c 100644
+--- a/arch/arm64/boot/dts/qcom/msm8937.dtsi
++++ b/arch/arm64/boot/dts/qcom/msm8937.dtsi
+@@ -571,56 +571,7 @@ pm8953_pwm: pwms@bc00 {
+ 				};
+ 			};
+ 
+-			pmi632_2: pmic@2 {
+-				compatible = "qcom,pmi632", "qcom,spmi-pmic";
+-				reg = <0x2 SPMI_USID>;
+-				#address-cells = <1>; #size-cells = <0>;
+-				/* charger/qg/vbus FORA: degrau 4, teste supervisionado */
+-				pmi632_adc: adc@3100 {
+-					compatible = "qcom,spmi-adc5"; reg = <0x3100>;
+-					interrupts = <0x2 0x31 0 IRQ_TYPE_EDGE_RISING>;
+-					#address-cells = <1>; #size-cells = <0>; #io-channel-cells = <1>;
+-					channel@0 { reg = <ADC5_REF_GND>; qcom,pre-scaling = <1 1>; label = "ref_gnd"; };
+-					channel@1 { reg = <ADC5_1P25VREF>; qcom,pre-scaling = <1 1>; label = "ref_1250v"; };
+-					channel@6 { reg = <ADC5_DIE_TEMP>; qcom,pre-scaling = <1 1>; label = "die_temp"; };
+-					channel@7 { reg = <ADC5_USB_IN_I>; qcom,pre-scaling = <1 1>; label = "usb_in_i"; };
+-					channel@8 { reg = <ADC5_USB_IN_V_16>; qcom,pre-scaling = <1 16>; label = "usb_in_v"; };
+-					channel@9 { reg = <ADC5_CHG_TEMP>; qcom,pre-scaling = <1 1>; label = "chg_temp"; };
+-					channel@4b { reg = <ADC5_BAT_ID_100K_PU>; qcom,hw-settle-time = <200>; qcom,pre-scaling = <1 1>; qcom,ratiometric; label = "bat_id"; };
+-					channel@83 { reg = <ADC5_VPH_PWR>; qcom,pre-scaling = <1 3>; label = "vph_pwr"; };
+-					channel@84 { reg = <ADC5_VBAT_SNS>; qcom,pre-scaling = <1 3>; label = "vbat_sns"; };
+-				};
+-				pmi632_temp: temp-alarm@2400 {
+-					compatible = "qcom,spmi-temp-alarm"; reg = <0x2400>;
+-					interrupts = <0x2 0x24 0 IRQ_TYPE_EDGE_RISING>;
+-					io-channels = <&pmi632_adc ADC5_DIE_TEMP>; io-channel-names = "thermal";
+-					#thermal-sensor-cells = <0>;
+-				};
+-				pmi632_gpios: gpio@c000 {
+-					compatible = "qcom,pmi632-gpio", "qcom,spmi-gpio"; reg = <0xc000>;
+-					gpio-controller; gpio-ranges = <&pmi632_gpios 0 0 8>;
+-					#gpio-cells = <2>; interrupt-controller; #interrupt-cells = <2>;
+-				};
+-				pmi632_sdam: sdam@b600 {
+-					compatible = "qcom,spmi-sdam"; reg = <0xb600>;
+-					#address-cells = <1>; #size-cells = <1>; ranges = <0 0xb600 0x100>;
+-				};
+-			};
+-
+-			pmi632_3: pmic@3 {
+-				compatible = "qcom,pmi632",
+-					     "qcom,spmi-pmic";
+-				reg = <3 0>;
+-				#address-cells = <1>;
+-				#size-cells = <0>;
+-				/* degrau 3: LCDB bias lab/ibb 4.6-6.0V faixa, setpoint
+-				 * desconhecido. Sem driver na ACK; nao inventar. */
+-				pmi632_lcdb: lcdb@ec00 {
+-					compatible = "qcom,qpnp-lcdb-regulator";
+-					reg = <0xec00>;
+-					status = "disabled";
+-				};
+-			};
++			#include "pmi632.dtsi"
+ 		};
+ 
+ 		/* degrau 3: display MDP5/DSI. PHY e 12nm (nao 28nm), sem
+diff --git a/arch/arm64/boot/dts/qcom/pmi632.dtsi b/arch/arm64/boot/dts/qcom/pmi632.dtsi
+new file mode 100644
+index 000000000..1700e5f58
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/pmi632.dtsi
+@@ -0,0 +1,105 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* PMI632 (SID 2/3) do SDM439/A01 — degrau 4. Incluido dentro do
++ * spmi_bus do msm8937.dtsi. Nao testado em aparelho; flash
++ * proibido sem backup TWRP novo fora do SD formatado,
++ * bateria >50%, carregador e ordem explicita da Lizi. */
++			pmi632_2: pmic@2 {
++				compatible = "qcom,pmi632", "qcom,spmi-pmic";
++				reg = <0x2 SPMI_USID>;
++				#address-cells = <1>; #size-cells = <0>;
++				pmi632_adc: adc@3100 {
++					compatible = "qcom,spmi-adc5"; reg = <0x3100>;
++					interrupts = <0x2 0x31 0 IRQ_TYPE_EDGE_RISING>;
++					#address-cells = <1>; #size-cells = <0>; #io-channel-cells = <1>;
++					channel@0 { reg = <ADC5_REF_GND>; qcom,pre-scaling = <1 1>; label = "ref_gnd"; };
++					channel@1 { reg = <ADC5_1P25VREF>; qcom,pre-scaling = <1 1>; label = "ref_1250v"; };
++					channel@6 { reg = <ADC5_DIE_TEMP>; qcom,pre-scaling = <1 1>; label = "die_temp"; };
++					channel@7 { reg = <ADC5_USB_IN_I>; qcom,pre-scaling = <1 1>; label = "usb_in_i"; };
++					channel@8 { reg = <ADC5_USB_IN_V_16>; qcom,pre-scaling = <1 16>; label = "usb_in_v"; };
++					channel@9 { reg = <ADC5_CHG_TEMP>; qcom,pre-scaling = <1 1>; label = "chg_temp"; };
++					channel@4b { reg = <ADC5_BAT_ID_100K_PU>; qcom,hw-settle-time = <200>; qcom,pre-scaling = <1 1>; qcom,ratiometric; label = "bat_id"; };
++					channel@4a { reg = <ADC5_BAT_THERM_100K_PU>; qcom,pre-scaling = <1 1>; qcom,ratiometric; label = "bat_therm"; };
++						channel@83 { reg = <ADC5_VPH_PWR>; qcom,pre-scaling = <1 3>; label = "vph_pwr"; };
++					channel@84 { reg = <ADC5_VBAT_SNS>; qcom,pre-scaling = <1 3>; label = "vbat_sns"; };
++				};
++				pmi632_temp: temp-alarm@2400 {
++					compatible = "qcom,spmi-temp-alarm"; reg = <0x2400>;
++					interrupts = <0x2 0x24 0 IRQ_TYPE_EDGE_RISING>;
++					io-channels = <&pmi632_adc ADC5_DIE_TEMP>; io-channel-names = "thermal";
++					#thermal-sensor-cells = <0>;
++				};
++				pmi632_gpios: gpio@c000 {
++					compatible = "qcom,pmi632-gpio", "qcom,spmi-gpio"; reg = <0xc000>;
++					gpio-controller; gpio-ranges = <&pmi632_gpios 0 0 8>;
++					#gpio-cells = <2>; interrupt-controller; #interrupt-cells = <2>;
++				};
++				pmi632_sdam: sdam@b600 {
++					compatible = "qcom,spmi-sdam"; reg = <0xb600>;
++					#address-cells = <1>; #size-cells = <1>; ranges = <0 0xb600 0x100>;
++				};
++
++					/* degrau 4: charger SMB5 + QGauge. Limites da placa
++					 * (monitored-battery) pre-identidade: 500mA/4,20V;
++					 * tetos duros no driver 1,0A/4,40V. IRQs stock. */
++					pmi632_charger: charger@1000 {
++						compatible = "qcom,pmi632-charger";
++						reg = <0x1000>;
++						monitored-battery = <&battery>;
++						interrupts = <2 0x13 4 IRQ_TYPE_EDGE_BOTH>,
++							     <2 0x16 1 IRQ_TYPE_EDGE_RISING>,
++							     <2 0x13 6 IRQ_TYPE_EDGE_RISING>,
++							     <2 0x10 1 IRQ_TYPE_EDGE_RISING>,
++							     <2 0x13 3 IRQ_TYPE_EDGE_BOTH>,
++							     <2 0x13 2 IRQ_TYPE_EDGE_RISING>,
++							     <2 0x12 0 IRQ_TYPE_EDGE_RISING>;
++						interrupt-names = "usbin-plugin", "wdog-bark",
++								  "usbin-src-change", "chg-state-change",
++								  "usbin-ov", "usbin-uv", "bat-temp";
++					};
++					pmi632_fuel_gauge: fuel-gauge@4800 {
++						compatible = "qcom,pmi632-qg";
++						reg = <0x4800>;
++						monitored-battery = <&battery>;
++						power-supplies = <&pmi632_charger>;
++						io-channels = <&pmi632_adc ADC5_BAT_THERM_100K_PU>;
++						io-channel-names = "bat-therm";
++						interrupts = <2 0x48 0 IRQ_TYPE_EDGE_BOTH>,
++							     <2 0x48 1 IRQ_TYPE_EDGE_BOTH>,
++							     <2 0x48 2 IRQ_TYPE_EDGE_RISING>,
++							     <2 0x48 3 IRQ_TYPE_EDGE_RISING>,
++							     <2 0x48 4 IRQ_TYPE_EDGE_RISING>;
++						interrupt-names = "batt-missing", "vbat-low",
++								  "vbat-empty", "fifo-done",
++								  "good-ocv";
++					};
++					/* VBUS/OTG: driver conhece compatible, no disabled
++					 * (ilim nao programado; OTG fora do degrau 4). */
++					pmi632_vbus: vbus@1100 {
++						compatible = "qcom,pmi632-vbus-reg";
++						reg = <0x1100>;
++						status = "disabled";
++					};
++					pmi632_qg_sdam: sdam@b100 {
++						compatible = "qcom,spmi-sdam";
++						reg = <0xb100>;
++						#address-cells = <1>; #size-cells = <1>;
++						ranges = <0 0xb100 0x100>;
++						status = "disabled";
++					};
++
++			};
++
++			pmi632_3: pmic@3 {
++				compatible = "qcom,pmi632",
++					     "qcom,spmi-pmic";
++				reg = <3 0>;
++				#address-cells = <1>;
++				#size-cells = <0>;
++				/* degrau 3: LCDB bias lab/ibb 4.6-6.0V faixa, setpoint
++				 * desconhecido. Sem driver na ACK; nao inventar. */
++				pmi632_lcdb: lcdb@ec00 {
++					compatible = "qcom,qpnp-lcdb-regulator";
++					reg = <0xec00>;
++					status = "disabled";
++				};
++			};
+diff --git a/arch/arm64/boot/dts/qcom/samsung-a01q.dts b/arch/arm64/boot/dts/qcom/samsung-a01q.dts
+index 5724c9ed9..d41363ee9 100644
+--- a/arch/arm64/boot/dts/qcom/samsung-a01q.dts
++++ b/arch/arm64/boot/dts/qcom/samsung-a01q.dts
+@@ -106,3 +106,324 @@ backlight: backlight {
+ 		status = "disabled";
+ 	};
+ };
++
++/* degrau 4: bateria pre-identidade, sem OCV (perfil Samsung nao
++ * confirmado; DTBO local SM-A015F). 500mA/4,20V; tetos duros
++ * no driver FCC/ICL<=1,0A, FV<=4,40V. charge-term stock 100mA. */
++&{/} {
++	battery: battery {
++		compatible = "simple-battery";
++		charge-full-design-microamp-hours = <3000000>;
++		voltage-min-design-microvolt = <3400000>;
++		voltage-max-design-microvolt = <4200000>;
++		constant-charge-current-max-microamp = <500000>;
++		constant-charge-voltage-max-microvolt = <4200000>;
++		charge-term-current-microamp = <100000>;
++	};
++};
++
++&pm8953_regulators {
++	pm8953_l9: l9 {
++		regulator-min-microvolt = <3000000>;
++		regulator-max-microvolt = <3300000>;
++	};
++
++	pm8953_l19: l19 {
++		regulator-min-microvolt = <1224000>;
++		regulator-max-microvolt = <1356000>;
++	};
++};
++
++/*
++ * SMP2P do WCNSS. Stock: qcom,smp2p-wcnss, remote-pid 4,
++ * IRQ SPI 143 (0x8f) edge-rising, irq-bitmask 0x40000
++ * (bit 18 -> qcom,ipc = <&apcs 8 18>).
++ * qcom,smem = <451>, <431> e local-pid 0: forma mainline
++ * (msm8916.dtsi); NÃO-VERIFICADO no stock (downstream não
++ * expõe esses IDs nesse nó).
++ */
++/ {
++	smp2p-wcnss {
++		compatible = "qcom,smp2p";
++		qcom,smem = <451>, <431>;
++
++		interrupts = <GIC_SPI 143 IRQ_TYPE_EDGE_RISING>;
++		qcom,ipc = <&apcs 8 18>;
++
++		qcom,local-pid = <0>;
++		qcom,remote-pid = <4>;
++
++		wcnss_smp2p_out: master-kernel {
++			qcom,entry-name = "master-kernel";
++			#qcom,smem-state-cells = <1>;
++		};
++
++		wcnss_smp2p_in: slave-kernel {
++			qcom,entry-name = "slave-kernel";
++			interrupt-controller;
++			#interrupt-cells = <2>;
++		};
++	};
++
++	/*
++	 * SMSM. Stock: qcom,smsm-wcnss, smsm-edge 6, IRQ SPI 144
++	 * (0x90) edge-rising, irq-bitmask 0x80000 (bit 19 ->
++	 * qcom,ipc-3 = <&apcs 8 19>; host 3 = wcnss).
++	 * Estrutura apps@0/wcnss@6 e ipc-1 (modem, bit 13):
++	 * forma mainline msm8916.dtsi. NÃO-VERIFICADO: se outra
++	 * frente (modem/adsp) criar /smsm, os nós fundem por
++	 * caminho — não duplicar filhos apps/hexagon/wcnss.
++	 */
++	smsm {
++		compatible = "qcom,smsm";
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		qcom,ipc-1 = <&apcs 8 13>;
++		qcom,ipc-3 = <&apcs 8 19>;
++
++		apps_smsm: apps@0 {
++			reg = <0>;
++			#qcom,smem-state-cells = <1>;
++		};
++
++		hexagon_smsm: hexagon@1 {
++			reg = <1>;
++			interrupts = <GIC_SPI 26 IRQ_TYPE_EDGE_RISING>;
++			interrupt-controller;
++			#interrupt-cells = <2>;
++		};
++
++		wcnss_smsm: wcnss@6 {
++			reg = <6>;
++			interrupts = <GIC_SPI 144 IRQ_TYPE_EDGE_RISING>;
++			interrupt-controller;
++			#interrupt-cells = <2>;
++		};
++	};
++};
++
++/*
++ * Pinctrl ativo, literal do stock (wcnss_default): função por
++ * pino gpio76=wcss_wlan2, 77=wcss_wlan1, 78=wcss_wlan0,
++ * 79/80=wcss_wlan, drive 6, pull-up. Funções conferidas no
++ * pinctrl-msm8917.c da árvore (PINGROUP 76-80).
++ * Stock também tem wcnss_sleep (mesmas funções, drive 2,
++ * pull-down); NÃO incluído como estado: nenhum consumidor
++ * 5.10 aqui pede "sleep" — pendência registrada, não chute.
++ */
++&tlmm {
++	wcnss_pin_a: wcnss-active-state {
++		wcss-wlan-pins {
++			pins = "gpio79", "gpio80";
++			function = "wcss_wlan";
++			drive-strength = <6>;
++			bias-pull-up;
++		};
++
++		wcss-wlan0-pins {
++			pins = "gpio78";
++			function = "wcss_wlan0";
++			drive-strength = <6>;
++			bias-pull-up;
++		};
++
++		wcss-wlan1-pins {
++			pins = "gpio77";
++			function = "wcss_wlan1";
++			drive-strength = <6>;
++			bias-pull-up;
++		};
++
++		wcss-wlan2-pins {
++			pins = "gpio76";
++			function = "wcss_wlan2";
++			drive-strength = <6>;
++			bias-pull-up;
++		};
++	};
++};
++
++/*
++ * O nó soc do msm8937.dtsi NÃO tem label (é só "soc {"), por
++ * isso &{/soc} por caminho em vez de &soc. Na integração,
++ * preferir adicionar o label soc: lá e trocar aqui — uma
++ * linha em cada arquivo, decisão da frente de integração.
++ */
++&{/soc} {
++	wcnss: remoteproc@a204000 {
++		/*
++		 * pronto-v3: stock tem qcom,is-pronto-v3 +
++		 * qcom,has-pronto-hw no qcom,wcnss-wlan.
++		 * "qcom,pronto" é o que o wcn36xx lê via
++		 * qcom,mmio pra detectar Pronto.
++		 * ATENÇÃO: nenhum driver da árvore comum casa
++		 * "qcom,pronto-v3-pil" hoje (só v1/v2).
++		 */
++		compatible = "qcom,pronto-v3-pil", "qcom,pronto";
++
++		/*
++		 * pmu 0xa21b000+0x3000: literal do stock
++		 * (qcom,pronto@a21b000). ccu/dxe
++		 * 0xa204000/0xa202000: forma mainline da
++		 * família (msm8916.dtsi, mesmos endereços);
++		 * NÃO-VERIFICADO no stock do A01 (o reg do
++		 * qcom,wcnss-wlan stock não lista esses dois).
++		 */
++		reg = <0x0a204000 0x2000>,
++		      <0x0a202000 0x1000>,
++		      <0x0a21b000 0x3000>;
++		reg-names = "ccu", "dxe", "pmu";
++
++		/*
++		 * Reserved-memory EXISTENTE: wcnss_fw_mem no
++		 * sdm439.dtsi, 0x8d600000+0x700000 (7 MiB),
++		 * literal do stock FDT[1] (phandle do
++		 * memory-region do qcom,pronto stock).
++		 * Região fixa com reg: o qcom_wcnss.c 5.10 usa
++		 * of_address_to_resource, não região dinâmica.
++		 * Não criar segunda região aqui.
++		 */
++		memory-region = <&wcnss_fw_mem>;
++
++		/*
++		 * wdog SPI 149 (0x95) edge-rising: literal do
++		 * stock. SMP2P in 0/1/3: stock confirma
++		 * err-fatal=0, err-ready=1, stop-ack=3
++		 * (gpio-err-fatal/ready/stop-ack do PIL stock,
++		 * remote-pid 4). handover=2: ordem mainline,
++		 * NÃO-VERIFICADO no stock.
++		 */
++		interrupts-extended = <&intc GIC_SPI 149 IRQ_TYPE_EDGE_RISING>,
++				      <&wcnss_smp2p_in 0 IRQ_TYPE_EDGE_RISING>,
++				      <&wcnss_smp2p_in 1 IRQ_TYPE_EDGE_RISING>,
++				      <&wcnss_smp2p_in 2 IRQ_TYPE_EDGE_RISING>,
++				      <&wcnss_smp2p_in 3 IRQ_TYPE_EDGE_RISING>;
++		interrupt-names = "wdog", "fatal", "ready",
++				  "handover", "stop-ack";
++
++		/*
++		 * Pronto-v3: CX/MX são power domains RPM, não
++		 * regulators. Stock: pronto-vddcx = pm8953
++		 * s2-level, pronto-vddmx = s7-level-ao; o
++		 * rpmpd SDM439 da árvore mapeia VDDCX=SMPA2,
++		 * VDDMX=SMPA7. NÃO-VERIFICADO: o stock vota
++		 * MX na variante _ao (always-on) e aqui vai
++		 * SDM439_VDDMX (não _AO) seguindo a forma
++		 * mainline pronto-v3 — conferir na frente W1
++		 * antes de ligar, é voto de tensão real.
++		 * IDs SDM439_VDDCX=1/SDM439_VDDMX=4 existem no
++		 * qcom-rpmpd.h da árvore comum.
++		 */
++		power-domains = <&rpmpd SDM439_VDDCX>,
++				<&rpmpd SDM439_VDDMX>;
++		power-domain-names = "cx", "mx";
++
++		/*
++		 * Único regulator do núcleo: vddpx 1,8 V =
++		 * pm8953_l5 (stock: pronto-vddpx e
++		 * iris-vdddig no mesmo phandle, regulator-l5
++		 * 1,8 V fixo; label já existe no msm8937.dtsi).
++		 * Sem clocks aqui: o PIL stock tinha proxy
++		 * xo + vdd_pronto_pll=l7 durante o PAS —
++		 * NÃO traduzido e NÃO-VERIFICADO se o
++		 * pronto-v3 mainline precisa; pendência W1.
++		 * Sem firmware-name: o driver 5.10 fixa
++		 * "wcnss.mdt" no código, não lê do DT.
++		 */
++		vddpx-supply = <&pm8953_l5>;
++
++		qcom,smem-states = <&wcnss_smp2p_out 0>;
++		qcom,smem-state-names = "stop";
++
++		pinctrl-names = "default";
++		pinctrl-0 = <&wcnss_pin_a>;
++
++		status = "okay"; /* degrau4 pronto-v3; firmware vendor */
++
++		/*
++		 * Iris filho platform device: é o que o
++		 * qcom_wcnss_iris.c 5.10 espera (populate do
++		 * pai). Compatible wcn3620: tensões stock
++		 * batem com wcn3620_data E wcn3680_data
++		 * (idênticas; muda XO 19,2 vs 48 MHz) —
++		 * 3620 pela família SDM439 2,4 GHz, resíduo
++		 * NÃO-VERIFICADO no RELATORIO.md §4. Não é
++		 * 3660/3660B (vddpa stock 3,3 V, vdddig 1,8 V).
++		 */
++		wcnss_iris: iris {
++			compatible = "qcom,wcn3620";
++
++			/*
++			 * Clock xo do iris: RPM_SMD_RF_CLK2 é a
++			 * forma mainline da família
++			 * (msm8916.dtsi; macro existe no
++			 * qcom,rpmcc.h da árvore). Stock lista
++			 * clocks "xo"/"rf_clk" no nó wlan, mas
++			 * com IDs downstream hasheados no GCC
++			 * — NÃO mapeável pro RPMCC a partir do
++			 * DTB. NÃO-VERIFICADO no A01.
++			 */
++			clocks = <&rpmcc RPM_SMD_RF_CLK2>;
++			clock-names = "xo";
++
++			/* Supplies: phandles stock resolvidos. */
++			vddxo-supply = <&pm8953_l7>;	/* 1,8 V */
++			vddrfa-supply = <&pm8953_l19>;	/* 1,3 V */
++			vddpa-supply = <&pm8953_l9>;	/* 3,3 V */
++			vdddig-supply = <&pm8953_l5>;	/* 1,8 V */
++		};
++
++		/*
++		 * SMD edge do Pronto. Stock: qcom,smd-wcnss,
++		 * edge 6, IRQ SPI 142 (0x8e) edge-rising,
++		 * irq-bitmask 0x20000 (bit 17 -> ipc 17).
++		 * remote-pid 4: idem SMP2P/PIL stock.
++		 */
++		smd-edge {
++			interrupts = <GIC_SPI 142 IRQ_TYPE_EDGE_RISING>;
++			qcom,ipc = <&apcs 8 17>;
++			qcom,smd-edge = <6>;
++			qcom,remote-pid = <4>;
++			label = "pronto";
++
++			wcnss_ctrl: wcnss {
++				compatible = "qcom,wcnss";
++				qcom,smd-channels = "WCNSS_CTRL";
++				qcom,mmio = <&wcnss>;
++
++				wcnss_bt: bluetooth {
++					compatible = "qcom,wcnss-bt";
++				};
++
++				wcnss_wifi: wifi {
++					compatible = "qcom,wcnss-wlan";
++
++					/*
++					 * tx/rx SPI 145/146
++					 * (0x91/0x92): stock declara
++					 * tipo 0; level-high é a
++					 * forma mainline/wcn36xx.
++					 */
++					interrupts = <GIC_SPI 145 IRQ_TYPE_LEVEL_HIGH>,
++						     <GIC_SPI 146 IRQ_TYPE_LEVEL_HIGH>;
++					interrupt-names = "tx", "rx";
++
++					/*
++					 * Bits SMSM tx-enable/
++					 * tx-rings-empty: forma
++					 * mainline, NÃO-VERIFICADO
++					 * no stock downstream.
++					 * Sem local-mac-address:
++					 * MAC vem do NV do aparelho.
++					 */
++					qcom,smem-states = <&apps_smsm 10>,
++							   <&apps_smsm 9>;
++					qcom,smem-state-names = "tx-enable",
++								"tx-rings-empty";
++				};
++			};
++		};
++	};
++};
++
+diff --git a/drivers/iio/adc/qcom-spmi-adc5.c b/drivers/iio/adc/qcom-spmi-adc5.c
+index c10aa28be..78bd5ab7d 100644
+--- a/drivers/iio/adc/qcom-spmi-adc5.c
++++ b/drivers/iio/adc/qcom-spmi-adc5.c
+@@ -609,6 +609,12 @@ static const struct adc5_channels adc5_chans_pmic[ADC5_MAX_CHANNEL] = {
+ 					SCALE_HW_CALIB_THERM_100K_PULLUP)
+ 	[ADC5_AMUX_THM2]	= ADC5_CHAN_TEMP("amux_thm2", 0,
+ 					SCALE_HW_CALIB_PM5_SMB_TEMP)
++	/* degrau 4 PMI632: sem estas entradas o probe do adc5
++	 * rejeita o canal bat_therm/bat_id declarado no DTS. */
++	[ADC5_BAT_THERM_100K_PU] = ADC5_CHAN_TEMP("bat_therm", 0,
++					SCALE_HW_CALIB_THERM_100K_PULLUP)
++	[ADC5_BAT_ID_100K_PU]	= ADC5_CHAN_VOLT("bat_id", 0,
++					SCALE_HW_CALIB_DEFAULT)
+ };
+ 
+ static const struct adc5_channels adc7_chans_pmic[ADC5_MAX_CHANNEL] = {
+diff --git a/drivers/mfd/qcom-spmi-pmic.c b/drivers/mfd/qcom-spmi-pmic.c
+index 1df1a2711..5908346a6 100644
+--- a/drivers/mfd/qcom-spmi-pmic.c
++++ b/drivers/mfd/qcom-spmi-pmic.c
+@@ -35,7 +35,9 @@
+ #define PMI8950_SUBTYPE		0x11
+ #define PM8998_SUBTYPE		0x14
+ #define PMI8998_SUBTYPE		0x15
++#define PM8953_SUBTYPE		0x16
+ #define PM8005_SUBTYPE		0x18
++#define PMI632_SUBTYPE		0x25
+ 
+ static const struct of_device_id pmic_spmi_id_table[] = {
+ 	{ .compatible = "qcom,spmi-pmic", .data = (void *)COMMON_SUBTYPE },
+@@ -56,7 +58,9 @@ static const struct of_device_id pmic_spmi_id_table[] = {
+ 	{ .compatible = "qcom,pmi8950",   .data = (void *)PMI8950_SUBTYPE },
+ 	{ .compatible = "qcom,pm8998",    .data = (void *)PM8998_SUBTYPE },
+ 	{ .compatible = "qcom,pmi8998",   .data = (void *)PMI8998_SUBTYPE },
++	{ .compatible = "qcom,pm8953",    .data = (void *)PM8953_SUBTYPE },
+ 	{ .compatible = "qcom,pm8005",    .data = (void *)PM8005_SUBTYPE },
++	{ .compatible = "qcom,pmi632",    .data = (void *)PMI632_SUBTYPE },
+ 	{ }
+ };
+ 
+diff --git a/drivers/power/supply/Kconfig b/drivers/power/supply/Kconfig
+index 284a7344b..b6dc01995 100644
+--- a/drivers/power/supply/Kconfig
++++ b/drivers/power/supply/Kconfig
+@@ -568,6 +568,28 @@ config CHARGER_MP2629
+ 	  Battery charger. This driver provides Battery charger power management
+ 	  functions on the systems.
+ 
++config CHARGER_QCOM_PMI632_SMB5
++	tristate "Qualcomm PMI632 SMB5 charger (A01 degrau 4)"
++	depends on MFD_SPMI_PMIC || COMPILE_TEST
++	depends on OF
++	select REGMAP_SPMI
++	help
++	  SMB5 charger do PMI632 (SDM439/A01), BC1.2 micro-USB sem
++	  PD/HVDCP/QC. Tetos duros no driver: FCC/ICL <= 1,0 A,
++	  FV <= 4,40 V. Nao testado em aparelho.
++
++config BATTERY_QCOM_PMI632_QG
++	tristate "Qualcomm PMI632 QGauge (A01 degrau 4)"
++	depends on MFD_SPMI_PMIC || COMPILE_TEST
++	depends on OF
++	depends on IIO
++	depends on NVMEM
++	select REGMAP_SPMI
++	help
++	  Fuel gauge QG do PMI632, somente leitura (psy "bms").
++	  SOC via OCV/monitored-battery ou SDAM; sem tabela OCV
++	  verificada, capacity degrada para -ENODATA.
++
+ config CHARGER_QCOM_SMBB
+ 	tristate "Qualcomm Switch-Mode Battery Charger and Boost"
+ 	depends on MFD_SPMI_PMIC || COMPILE_TEST
+diff --git a/drivers/power/supply/Makefile b/drivers/power/supply/Makefile
+index dd4b86318..7300c9ebc 100644
+--- a/drivers/power/supply/Makefile
++++ b/drivers/power/supply/Makefile
+@@ -78,6 +78,8 @@ obj-$(CONFIG_CHARGER_MAX8997)	+= max8997_charger.o
+ obj-$(CONFIG_CHARGER_MAX8998)	+= max8998_charger.o
+ obj-$(CONFIG_CHARGER_MP2629)	+= mp2629_charger.o
+ obj-$(CONFIG_CHARGER_QCOM_SMBB)	+= qcom_smbb.o
++obj-$(CONFIG_CHARGER_QCOM_PMI632_SMB5)	+= qcom_pmi632_charger.o
++obj-$(CONFIG_BATTERY_QCOM_PMI632_QG)	+= qcom_pmi632_qg.o
+ obj-$(CONFIG_CHARGER_BQ2415X)	+= bq2415x_charger.o
+ obj-$(CONFIG_CHARGER_BQ24190)	+= bq24190_charger.o
+ obj-$(CONFIG_CHARGER_BQ24257)	+= bq24257_charger.o
+diff --git a/drivers/power/supply/qcom_pmi632_charger.c b/drivers/power/supply/qcom_pmi632_charger.c
+new file mode 100644
+index 000000000..276851ce4
+--- /dev/null
++++ b/drivers/power/supply/qcom_pmi632_charger.c
+@@ -0,0 +1,1194 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * qcom_pmi632_charger.c — esqueleto enxuto do charger SMB5 do PMI632
++ * para o kernel 5.10 (ACK android13-5.10) do Galaxy A01 (SM-A015M).
++ *
++ * RASCUNHO do degrau 4, frente 04. NAO compilado na arvore comum,
++ * NAO testado em hardware, NAO flashar sem a integracao completa
++ * (DTS + MFD + perfil de bateria stock + teste vigiado com medidor).
++ * Ver RELATORIO.md nesta pasta para decisoes, lacunas e TODOs.
++ *
++ * Escopo deliberadamente minimo e conservador:
++ *  - micro-USB / BC1.2 (APSD) apenas; sem USB-PD, sem HVDCP/QC/AFC.
++ *    O PMI632 nao suporta PD (downstream: pd_not_supported = true) e
++ *    o downstream do SDM439 desliga HVDCP (HVDCP_EN_BIT = 0).
++ *  - Tetos duros no codigo, acima de qualquer DT/userspace:
++ *      FCC <= 1,0 A, ICL <= 1,0 A, FV <= 4,40 V.
++ *    Sao os limites do aparelho (5 W / 5 V / 1 A), NAO os tetos do
++ *    silicio PMI632 (FCC/ICL 3 A, FV 4,8 V no downstream).
++ *  - power_supply "usb" + "battery" minimos. SOC/Vbat/Ibat/temp sao
++ *    do fuel-gauge QGauge (frente propria); aqui retornam -ENODATA
++ *    em vez de valor inventado. Quando o qcom_qg entrar, o psy
++ *    "battery" deve migrar para ele e este driver fica com "usb".
++ *
++ * Modelo de barramento (conferido na ACK 5.10 local): o pai MFD
++ * (drivers/mfd/qcom-spmi-pmic.c, spmi_driver) cria o regmap com
++ * devm_regmap_init_spmi_ext() e popula os filhos via
++ * devm_of_platform_populate(). Os filhos (qcom-spmi-temp-alarm,
++ * qcom-spmi-adc5, qcom_usb_vbus-regulator, qcom-pmic-typec) sao
++ * platform_driver e pegam o regmap do pai com
++ * dev_get_regmap(dev->parent, NULL), lendo a base de "reg".
++ * Este driver segue exatamente esse padrao — nao e spmi_driver.
++ *
++ * Registradores: SOMENTE os confirmados no downstream 4.9 do A01
++ * (drivers/power/supply/qcom/smb5-reg.h + smb5-lib.c + qpnp-smb5.c).
++ * O que nao foi confirmado esta marcado TODO e nao e escrito.
++ * Enderecos abaixo sao offsets de periferico relativos a base do
++ * CHGR (reg = <0x1000> no DT proposto); com essa base batem 1:1
++ * com os enderecos absolutos do downstream.
++ *
++ * Copyright (c) 2026 — rascunho do projeto A01 kernel 5.10.
++ */
++
++#include <linux/delay.h>
++#include <linux/device.h>
++#include <linux/interrupt.h>
++#include <linux/kernel.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/power_supply.h>
++#include <linux/regmap.h>
++#include <linux/regulator/consumer.h>
++#include <linux/workqueue.h>
++
++/* ------------------------------------------------------------------ */
++/* Limites inegociaveis do A01 (clamp acima de DT e de userspace)     */
++/* ------------------------------------------------------------------ */
++#define PMI632_FCC_MAX_UA	1000000	/* 1,0 A */
++#define PMI632_ICL_MAX_UA	1000000	/* 1,0 A */
++#define PMI632_FV_MAX_UV	4400000	/* 4,40 V — teto duro, nao alvo */
++#define PMI632_FV_DEFAULT_UV	4200000	/* pre-identidade (frente 07) */
++/*
++ * Defaults sem perfil de bateria no DT (monitored-battery):
++ * FCC conservador de 500 mA e FV no teto de 4,40 V.
++ * TODO(degrau4): substituir pelo perfil Samsung do DTBO stock
++ * (FV/FCC reais da celula de 3000 mAh). Se o FV stock for menor
++ * que 4,40 V, o default abaixo esta ERRADO para uso continuo —
++ * ele so existe para o bring-up vigiado nao herdar um FV maior
++ * ainda do bootloader. Nao subir sem confirmar o perfil.
++ */
++#define PMI632_FCC_DEFAULT_UA	500000
++#define PMI632_ICL_SDP_UA	500000	/* SDP/float/desconhecido */
++#define PMI632_ICL_DCP_UA	1000000	/* DCP/CDP, ja no teto */
++
++/* ------------------------------------------------------------------ */
++/* Perifericos SMB5 (downstream smb5-reg.h: CHGR 0x1000, DCDC 0x1100, */
++/* BATIF 0x1200, USBIN 0x1300, TYPEC 0x1500, MISC 0x1600)             */
++/* ------------------------------------------------------------------ */
++#define CHGR_OFF	0x000
++#define DCDC_OFF	0x100
++#define BATIF_OFF	0x200
++#define USBIN_OFF	0x300
++#define TYPEC_OFF	0x500
++#define MISC_OFF	0x600
++
++#define PERPH_TYPE_OFF		0x04
++#define PERPH_SUBTYPE_OFF	0x05
++#define INT_RT_STS_OFF		0x10
++
++/* CHGR */
++#define BATTERY_CHARGER_STATUS_1	(CHGR_OFF + 0x06)
++#define BATTERY_CHARGER_STATUS_MASK	GENMASK(2, 0)
++enum pmi632_chg_state {
++	CHG_INHIBIT = 0,
++	CHG_TRICKLE,
++	CHG_PRE,
++	CHG_FULLON,
++	CHG_TAPER,
++	CHG_TERMINATE,
++	CHG_PAUSE,
++	CHG_DISABLE,
++};
++#define BATTERY_CHARGER_STATUS_2	(CHGR_OFF + 0x07)
++#define CHARGER_ERROR_BAT_OV_BIT	BIT(1)
++#define BATTERY_CHARGER_STATUS_5	(CHGR_OFF + 0x0b)
++#define ENABLE_TRICKLE_BIT		BIT(2)
++#define ENABLE_PRE_CHARGING_BIT		BIT(1)
++#define ENABLE_FULLON_MODE_BIT		BIT(0)
++#define CHARGING_ENABLE_CMD		(CHGR_OFF + 0x42)
++#define CHARGING_ENABLE_CMD_BIT		BIT(0)
++#define CHGR_FAST_CHARGE_CURRENT_CFG	(CHGR_OFF + 0x61)
++#define CHGR_FLOAT_VOLTAGE_CFG		(CHGR_OFF + 0x70)
++/*
++ * Encodings do PMI632 (downstream qpnp-smb5.c, smb5_pmi632_params):
++ *   FCC: min 0,       max silicio 3 A,   passo 50 mA
++ *   FV:  min 3,6 V,   max silicio 4,8 V, passo 10 mV
++ *   ICL: min 0,       max silicio 3 A,   passo 50 mA
++ * A escrita e val_raw = (val - min) / passo (smblib_set_charge_param).
++ * Usamos divisao inteira (piso): arredonda sempre para baixo, ou
++ * seja, para o lado seguro em corrente e em tensao.
++ */
++#define FCC_MIN_UA	0
++#define FCC_STEP_UA	50000
++#define FV_MIN_UV	3600000
++#define FV_STEP_UV	10000
++#define ICL_MIN_UA	0
++#define ICL_STEP_UA	50000
++
++/* DCDC */
++#define ICL_STATUS			(DCDC_OFF + 0x07)
++#define POWER_PATH_STATUS		(DCDC_OFF + 0x0b)
++#define USE_USBIN_BIT			BIT(4)
++#define VALID_INPUT_POWER_SOURCE_BIT	BIT(0)
++/*
++ * DCDC_CMD_OTG (+0x40) e DCDC_OTG_CFG (+0x53) sao do regulador
++ * VBUS/OTG (frente 08, qcom_usb_vbus-regulator). Este driver NAO
++ * escreve neles: fronteira de registradores no mesmo periferico.
++ * TODO(degrau4): limite de corrente OTG (DCDC +0x52, 0,5–1 A passo
++ * 250 mA no downstream) — decidir quem programa, charger ou VBUS.
++ */
++
++/* BATIF */
++#define BAT_TERMINAL_MISSING_RT_STS_BIT		BIT(5)
++#define BAT_THERM_OR_ID_MISSING_RT_STS_BIT	BIT(4)
++
++/* USBIN */
++#define APSD_STATUS			(USBIN_OFF + 0x07)
++#define APSD_DTC_STATUS_DONE_BIT	BIT(0)
++#define QC_CHARGER_BIT			BIT(1)
++#define APSD_RESULT_STATUS		(USBIN_OFF + 0x08)
++#define APSD_RESULT_STATUS_MASK		GENMASK(6, 0)
++#define QC_3P0_BIT			BIT(6)
++#define QC_2P0_BIT			BIT(5)
++#define FLOAT_CHARGER_BIT		BIT(4)
++#define DCP_CHARGER_BIT			BIT(3)
++#define CDP_CHARGER_BIT			BIT(2)
++#define OCP_CHARGER_BIT			BIT(1)
++#define SDP_CHARGER_BIT			BIT(0)
++#define USBIN_PLUGIN_RT_STS_BIT		BIT(4)
++#define USBIN_OV_RT_STS_BIT		BIT(3)
++#define USBIN_UV_RT_STS_BIT		BIT(2)
++#define CMD_APSD			(USBIN_OFF + 0x41)
++#define APSD_RERUN_BIT			BIT(0)
++#define USBIN_ADAPTER_ALLOW_CFG		(USBIN_OFF + 0x60)
++#define USBIN_ADAPTER_ALLOW_5V		0	/* enum downstream */
++#define USBIN_OPTIONS_1_CFG		(USBIN_OFF + 0x62)
++#define HVDCP_AUTH_ALG_EN_CFG_BIT	BIT(6)
++#define HVDCP_AUTONOMOUS_MODE_EN_CFG_BIT BIT(5)
++#define BC1P2_SRC_DETECT_BIT		BIT(3)
++#define HVDCP_EN_BIT			BIT(2)
++#define USBIN_LOAD_CFG			(USBIN_OFF + 0x65)
++#define ICL_OVERRIDE_AFTER_APSD_BIT	BIT(4)
++#define USBIN_CURRENT_LIMIT_CFG		(USBIN_OFF + 0x70)
++/*
++ * TODO(degrau4): USBIN_AICL_OPTIONS_CFG (+0x80) e os thresholds de
++ * AICL (+0x81/+0x84). O downstream PMI632 escreve magicas 0xc7 em
++ * AICL_OPTIONS e 0x27 em LOAD_CFG (qpnp-smb5.c, ramo PMI632) sem
++ * documentar os bits — NAO copiar magia. Sem AICL configurado, o
++ * ICL programado e o teto e a fonte fraca pode colapsar; o
++ * workaround weak-adapter do downstream tambem fica de fora.
++ * TODO(degrau4): USBIN_OPTIONS_2_CFG (+0x63, float options) —
++ * manter o default do bootloader ate confirmar a opcao stock.
++ * TODO(degrau4): BC1P2_SRC_DETECT_BIT — o downstream nao o seta
++ * no caminho PMI632 (smblib_configure_hvdcp_apsd retorna cedo com
++ * pd_not_supported; so o remove/shutdown forca o bit). Deixamos
++ * como o bootloader deixou; confirmar em bancada se o APSD roda
++ * sem ele no micro-USB.
++ */
++
++/* TYPEC (so leitura de modo + IRQ de micro-USB; sem PD/TCPM) */
++#define TYPE_C_INTERRUPT_EN_CFG_2	(TYPEC_OFF + 0x60)
++#define MICRO_USB_STATE_CHANGE_INT_EN_BIT BIT(5)
++#define TYPEC_U_USB_CFG			(TYPEC_OFF + 0x70)
++#define EN_MICRO_USB_MODE_BIT		BIT(0)
++#define TYPEC_MICRO_USB_MODE		(TYPEC_OFF + 0x73)
++#define MICRO_USB_MODE_ONLY_BIT		BIT(0)
++/*
++ * TODO(degrau4): moisture/water protection (TYPEC +0x72, IRQ
++ * typec-or-rid-detect-change) e o workaround
++ * MOISTURE_PROTECTION_WA (rev >= 2) do downstream. Fora do minimo.
++ */
++
++/* MISC (watchdog) */
++#define BARK_BITE_WDOG_PET		(MISC_OFF + 0x43)
++#define BARK_BITE_WDOG_PET_BIT		BIT(0)
++#define WD_CFG				(MISC_OFF + 0x51)
++#define WATCHDOG_TRIGGER_AFP_EN_BIT	BIT(7)
++#define BARK_WDOG_INT_EN_BIT		BIT(6)
++#define WDOG_TIMER_EN_ON_PLUGIN_BIT	BIT(1)
++#define SNARL_BARK_BITE_WD_CFG		(MISC_OFF + 0x53)
++#define BITE_WDOG_DISABLE_CHARGING_CFG_BIT BIT(7)
++#define BARK_WDOG_TIMEOUT_MASK		GENMASK(3, 2)
++#define BITE_WDOG_TIMEOUT_MASK		GENMASK(1, 0)
++/*
++ * Downstream: bark default 64 s (DEFAULT_WD_BARK_TIME; campo =
++ * ilog2(64/16) = 2, shift 2), bite 8 s (BITE_WDOG_TIMEOUT_8S = 3),
++ * bite NAO desabilita charging (bit7 = 0 na escrita mascarada).
++ * Petamos a cada 16 s (bark/4) via delayed work + na IRQ de bark,
++ * igual ao wdog_bark_irq_handler do downstream.
++ */
++#define WDOG_BARK_FIELD		(2 << 2)	/* 64 s */
++#define WDOG_BITE_FIELD		3		/* 8 s */
++#define WDOG_PET_INTERVAL_MS	16000
++#define APSD_POLL_MS		500
++#define APSD_POLL_RETRIES	10
++
++struct pmi632_charger {
++	struct device *dev;
++	struct regmap *regmap;
++	u32 base;			/* base do CHGR (0x1000) */
++	struct mutex lock;		/* serializa escrita de limites */
++	struct power_supply *usb_psy;
++	struct power_supply *batt_psy;
++	struct regulator *dpdm_reg;	/* opcional, pode ser NULL */
++	bool dpdm_enabled;
++	int fcc_ua;			/* ja clampado */
++	int fv_uv;			/* ja clampado */
++	int icl_user_cap_ua;		/* teto via psy, clampado */
++	int icl_apsd_ua;		/* teto pelo tipo BC1.2 */
++	int icl_applied_ua;		/* o que foi escrito no HW */
++	enum power_supply_usb_type usb_type;
++	int apsd_retries;
++	struct delayed_work wdog_work;
++	struct delayed_work apsd_work;
++};
++
++/* ------------------------------------------------------------------ */
++/* Acesso a registradores                                             */
++/* ------------------------------------------------------------------ */
++static int pmi632_read(struct pmi632_charger *chip, u32 off, u8 *val)
++{
++	unsigned int tmp;
++	int ret;
++
++	ret = regmap_read(chip->regmap, chip->base + off, &tmp);
++	if (!ret)
++		*val = tmp & 0xff;
++	return ret;
++}
++
++static int pmi632_write(struct pmi632_charger *chip, u32 off, u8 val)
++{
++	return regmap_write(chip->regmap, chip->base + off, val);
++}
++
++static int pmi632_update(struct pmi632_charger *chip, u32 off,
++			 u8 mask, u8 val)
++{
++	return regmap_update_bits(chip->regmap, chip->base + off,
++				  mask, val);
++}
++
++/*
++ * Escreve um parametro com encoding linear (FCC/FV/ICL), ja
++ * clampado pelo chamador aos tetos do A01. O clamp aqui e so o
++ * do encoding do silicio, como rede de seguranca.
++ */
++static int pmi632_set_param(struct pmi632_charger *chip, u32 off,
++			    int min_u, int step_u, int val_u)
++{
++	if (val_u < min_u)
++		val_u = min_u;
++	return pmi632_write(chip, off, (val_u - min_u) / step_u);
++}
++
++static int pmi632_get_param(struct pmi632_charger *chip, u32 off,
++			    int min_u, int step_u, int *val_u)
++{
++	u8 raw;
++	int ret;
++
++	ret = pmi632_read(chip, off, &raw);
++	if (ret)
++		return ret;
++	*val_u = min_u + raw * step_u;
++	return 0;
++}
++
++static bool pmi632_usb_present(struct pmi632_charger *chip)
++{
++	u8 stat;
++
++	if (pmi632_read(chip, USBIN_OFF + INT_RT_STS_OFF, &stat))
++		return false;
++	return !!(stat & USBIN_PLUGIN_RT_STS_BIT);
++}
++
++/* ------------------------------------------------------------------ */
++/* Limites: todo caminho passa pelos clamps daqui                     */
++/* ------------------------------------------------------------------ */
++static int pmi632_clamp_fcc(struct pmi632_charger *chip, int ua)
++{
++	if (ua > PMI632_FCC_MAX_UA) {
++		dev_warn(chip->dev, "FCC %d uA clampado para %d uA\n",
++			 ua, PMI632_FCC_MAX_UA);
++		ua = PMI632_FCC_MAX_UA;
++	}
++	return max(ua, 0);
++}
++
++static int pmi632_clamp_icl(struct pmi632_charger *chip, int ua)
++{
++	if (ua > PMI632_ICL_MAX_UA) {
++		dev_warn(chip->dev, "ICL %d uA clampado para %d uA\n",
++			 ua, PMI632_ICL_MAX_UA);
++		ua = PMI632_ICL_MAX_UA;
++	}
++	return max(ua, 0);
++}
++
++static int pmi632_clamp_fv(struct pmi632_charger *chip, int uv)
++{
++	if (uv > PMI632_FV_MAX_UV) {
++		dev_warn(chip->dev, "FV %d uV clampado para %d uV\n",
++			 uv, PMI632_FV_MAX_UV);
++		uv = PMI632_FV_MAX_UV;
++	}
++	return max(uv, FV_MIN_UV);
++}
++
++/* Chamado com chip->lock tomado. */
++static int pmi632_apply_icl_locked(struct pmi632_charger *chip)
++{
++	int icl = min(chip->icl_apsd_ua, chip->icl_user_cap_ua);
++	int ret;
++
++	icl = pmi632_clamp_icl(chip, icl);
++	ret = pmi632_set_param(chip, USBIN_CURRENT_LIMIT_CFG,
++			       ICL_MIN_UA, ICL_STEP_UA, icl);
++	if (!ret)
++		chip->icl_applied_ua = icl;
++	return ret;
++}
++
++static int pmi632_apply_limits_locked(struct pmi632_charger *chip)
++{
++	int ret;
++
++	ret = pmi632_set_param(chip, CHGR_FAST_CHARGE_CURRENT_CFG,
++			       FCC_MIN_UA, FCC_STEP_UA, chip->fcc_ua);
++	if (ret)
++		return ret;
++	ret = pmi632_set_param(chip, CHGR_FLOAT_VOLTAGE_CFG,
++			       FV_MIN_UV, FV_STEP_UV, chip->fv_uv);
++	if (ret)
++		return ret;
++	return pmi632_apply_icl_locked(chip);
++}
++
++/* ------------------------------------------------------------------ */
++/* Watchdog: pet periodico + pet na IRQ de bark                       */
++/* ------------------------------------------------------------------ */
++static int pmi632_wdog_pet(struct pmi632_charger *chip)
++{
++	return pmi632_write(chip, BARK_BITE_WDOG_PET,
++			    BARK_BITE_WDOG_PET_BIT);
++}
++
++static void pmi632_wdog_work(struct work_struct *work)
++{
++	struct pmi632_charger *chip = container_of(to_delayed_work(work),
++					struct pmi632_charger, wdog_work);
++
++	/*
++	 * O timer so arma no plugin (WDOG_TIMER_EN_ON_PLUGIN), entao
++	 * sem cabo nao ha o que petar. Com cabo, petar sempre: se o
++	 * bark disparar, a IRQ peta de novo e o bite (8 s) nao chega.
++	 * TODO(degrau4): comportamento em suspend — delayed work nao
++	 * roda suspenso; dependemos da IRQ de bark como wake. Confirmar
++	 * que usbin-plugin/wdog-bark acordam o SoC no DTS final.
++	 */
++	if (pmi632_usb_present(chip)) {
++		int ret = pmi632_wdog_pet(chip);
++
++		if (ret)
++			dev_warn(chip->dev, "pet do watchdog falhou: %d\n",
++				 ret);
++	}
++	schedule_delayed_work(&chip->wdog_work,
++			      msecs_to_jiffies(WDOG_PET_INTERVAL_MS));
++}
++
++static int pmi632_wdog_config(struct pmi632_charger *chip)
++{
++	int ret;
++
++	/* Bark 64 s, bite 8 s, bite sem desabilitar charging. */
++	ret = pmi632_update(chip, SNARL_BARK_BITE_WD_CFG,
++			    BITE_WDOG_DISABLE_CHARGING_CFG_BIT |
++			    BARK_WDOG_TIMEOUT_MASK | BITE_WDOG_TIMEOUT_MASK,
++			    WDOG_BARK_FIELD | WDOG_BITE_FIELD);
++	if (ret)
++		return ret;
++
++	/* Igual ao smblib_configure_wdog(enable=true) do downstream. */
++	return pmi632_update(chip, WD_CFG,
++			     WATCHDOG_TRIGGER_AFP_EN_BIT |
++			     WDOG_TIMER_EN_ON_PLUGIN_BIT |
++			     BARK_WDOG_INT_EN_BIT,
++			     WDOG_TIMER_EN_ON_PLUGIN_BIT |
++			     BARK_WDOG_INT_EN_BIT);
++}
++
++/* ------------------------------------------------------------------ */
++/* APSD / BC1.2                                                       */
++/* ------------------------------------------------------------------ */
++/*
++ * Mapa APSD -> ICL, conservador. O downstream usa DCP 1,8–2,0 A e
++ * CDP 1,5 A (smb5-lib.h, hacks HS70) — aqui tudo clampado a 1,0 A.
++ * Float e desconhecido ficam em 500 mA (downstream forca 500 mA no
++ * desconhecido e trata float como 500 mA). Bits QC sao tratados
++ * como DCP comum: HVDCP esta desligado, a tensao fica em 5 V.
++ */
++static void pmi632_apsd_apply(struct pmi632_charger *chip)
++{
++	u8 apsd_stat, result;
++	int icl = PMI632_ICL_SDP_UA;
++	enum power_supply_usb_type type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
++
++	if (!pmi632_usb_present(chip)) {
++		type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
++		goto apply;
++	}
++	if (pmi632_read(chip, APSD_STATUS, &apsd_stat) ||
++	    pmi632_read(chip, APSD_RESULT_STATUS, &result))
++		goto apply;
++	if (!(apsd_stat & APSD_DTC_STATUS_DONE_BIT))
++		goto apply;	/* ainda detectando: fica em 500 mA */
++
++	result &= APSD_RESULT_STATUS_MASK;
++	if (result & (DCP_CHARGER_BIT | OCP_CHARGER_BIT)) {
++		type = POWER_SUPPLY_USB_TYPE_DCP;
++		icl = PMI632_ICL_DCP_UA;
++	} else if (result & CDP_CHARGER_BIT) {
++		type = POWER_SUPPLY_USB_TYPE_CDP;
++		icl = PMI632_ICL_DCP_UA;
++	} else if (result & SDP_CHARGER_BIT) {
++		type = POWER_SUPPLY_USB_TYPE_SDP;
++		icl = PMI632_ICL_SDP_UA;
++	} else if (result & FLOAT_CHARGER_BIT) {
++		/* 5.10 nao tem USB_TYPE_FLOAT; reporta UNKNOWN. */
++		type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
++		icl = PMI632_ICL_SDP_UA;
++	}
++	if (apsd_stat & QC_CHARGER_BIT)
++		dev_info(chip->dev,
++			 "fonte QC detectada; HVDCP desligado, fica em 5 V\n");
++
++apply:
++	mutex_lock(&chip->lock);
++	chip->usb_type = type;
++	chip->icl_apsd_ua = icl;
++	pmi632_apply_icl_locked(chip);
++	mutex_unlock(&chip->lock);
++	dev_info(chip->dev, "APSD: tipo=%d ICL=%d uA\n", type,
++		 chip->icl_applied_ua);
++	if (chip->usb_psy)
++		power_supply_changed(chip->usb_psy);
++	if (chip->batt_psy)
++		power_supply_changed(chip->batt_psy);
++}
++
++static void pmi632_apsd_work(struct work_struct *work)
++{
++	struct pmi632_charger *chip = container_of(to_delayed_work(work),
++					struct pmi632_charger, apsd_work);
++	u8 apsd_stat;
++
++	/*
++	 * Poll curto apos o plugin/src-change ate o APSD terminar.
++	 * TODO(degrau4): confirmar se usbin-src-change sozinho basta
++	 * (downstream trata APSD-done por ele) e aposentar o poll.
++	 */
++	if (pmi632_usb_present(chip) &&
++	    !pmi632_read(chip, APSD_STATUS, &apsd_stat) &&
++	    !(apsd_stat & APSD_DTC_STATUS_DONE_BIT) &&
++	    chip->apsd_retries < APSD_POLL_RETRIES) {
++		chip->apsd_retries++;
++		schedule_delayed_work(&chip->apsd_work,
++				      msecs_to_jiffies(APSD_POLL_MS));
++		return;
++	}
++	chip->apsd_retries = 0;
++	pmi632_apsd_apply(chip);
++}
++
++static int pmi632_dpdm_enable(struct pmi632_charger *chip, bool enable)
++{
++	int ret = 0;
++
++	/*
++	 * DPDM e o regulador do PHY USB (downstream: dpdm-supply =
++	 * <&qusb_phy>) que alimenta D+/D- para o APSD. Opcional aqui:
++	 * sem ele no DT, assumimos que o PHY ja esta alimentado.
++	 * TODO(degrau4): amarrar com a frente USB/PHY e confirmar se
++	 * precisa ficar ligado so durante a deteccao.
++	 */
++	if (!chip->dpdm_reg || chip->dpdm_enabled == enable)
++		return 0;
++	if (enable)
++		ret = regulator_enable(chip->dpdm_reg);
++	else
++		ret = regulator_disable(chip->dpdm_reg);
++	if (!ret)
++		chip->dpdm_enabled = enable;
++	return ret;
++}
++
++static void pmi632_plugin_handle(struct pmi632_charger *chip)
++{
++	if (pmi632_usb_present(chip)) {
++		/* Volta ao piso seguro ate o APSD reclassificar. */
++		mutex_lock(&chip->lock);
++		chip->icl_apsd_ua = PMI632_ICL_SDP_UA;
++		pmi632_apply_icl_locked(chip);
++		mutex_unlock(&chip->lock);
++
++		pmi632_dpdm_enable(chip, true);
++		/* Re-roda o APSD (downstream: smblib_rerun_apsd). */
++		pmi632_update(chip, CMD_APSD, APSD_RERUN_BIT,
++			      APSD_RERUN_BIT);
++		chip->apsd_retries = 0;
++		schedule_delayed_work(&chip->apsd_work,
++				      msecs_to_jiffies(APSD_POLL_MS));
++		pmi632_wdog_pet(chip);
++	} else {
++		cancel_delayed_work(&chip->apsd_work);
++		pmi632_dpdm_enable(chip, false);
++		mutex_lock(&chip->lock);
++		chip->usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
++		chip->icl_apsd_ua = PMI632_ICL_SDP_UA;
++		pmi632_apply_icl_locked(chip);
++		mutex_unlock(&chip->lock);
++	}
++	if (chip->usb_psy)
++		power_supply_changed(chip->usb_psy);
++	if (chip->batt_psy)
++		power_supply_changed(chip->batt_psy);
++}
++
++/* ------------------------------------------------------------------ */
++/* IRQs (nomes do downstream pmi632.dtsi)                             */
++/* ------------------------------------------------------------------ */
++static irqreturn_t pmi632_plugin_irq(int irq, void *data)
++{
++	pmi632_plugin_handle(data);
++	return IRQ_HANDLED;
++}
++
++static irqreturn_t pmi632_src_change_irq(int irq, void *data)
++{
++	struct pmi632_charger *chip = data;
++
++	chip->apsd_retries = 0;
++	schedule_delayed_work(&chip->apsd_work, 0);
++	return IRQ_HANDLED;
++}
++
++static irqreturn_t pmi632_wdog_bark_irq(int irq, void *data)
++{
++	struct pmi632_charger *chip = data;
++
++	/* Igual ao downstream: bark = peta e segue. */
++	if (pmi632_wdog_pet(chip))
++		dev_warn(chip->dev, "pet na IRQ de bark falhou\n");
++	return IRQ_HANDLED;
++}
++
++static irqreturn_t pmi632_changed_irq(int irq, void *data)
++{
++	struct pmi632_charger *chip = data;
++
++	/*
++	 * chg-state-change / usbin-ov / usbin-uv / bat-temp: so
++	 * notifica. TODO(degrau4): workaround USBIN-OV (debounce) e
++	 * weak-adapter do downstream; teto termico via bat-temp/ADC.
++	 */
++	if (chip->usb_psy)
++		power_supply_changed(chip->usb_psy);
++	if (chip->batt_psy)
++		power_supply_changed(chip->batt_psy);
++	return IRQ_HANDLED;
++}
++
++struct pmi632_irq {
++	const char *name;
++	irq_handler_t handler;
++	bool required;
++	bool wake;
++};
++
++static const struct pmi632_irq pmi632_irqs[] = {
++	{ "usbin-plugin",	pmi632_plugin_irq,	true,	true },
++	{ "wdog-bark",		pmi632_wdog_bark_irq,	true,	true },
++	{ "usbin-src-change",	pmi632_src_change_irq,	false,	true },
++	{ "chg-state-change",	pmi632_changed_irq,	false,	true },
++	{ "usbin-ov",		pmi632_changed_irq,	false,	false },
++	{ "usbin-uv",		pmi632_changed_irq,	false,	true },
++	{ "bat-temp",		pmi632_changed_irq,	false,	true },
++	/*
++	 * TODO(degrau4): wdog-snarl (downstream nem handler poe),
++	 * aicl-done/aicl-fail, usbin-icl-change, bat-ov/bat-low/
++	 * bat-terminal-missing, typec-or-rid-detect-change (micro-USB
++	 * state/moisture). Entram quando houver consumidor real.
++	 */
++};
++
++static int pmi632_request_irqs(struct platform_device *pdev,
++			       struct pmi632_charger *chip)
++{
++	unsigned int i;
++	int irq, ret;
++
++	for (i = 0; i < ARRAY_SIZE(pmi632_irqs); i++) {
++		irq = platform_get_irq_byname_optional(pdev,
++						pmi632_irqs[i].name);
++		if (irq < 0) {
++			if (pmi632_irqs[i].required) {
++				dev_err(chip->dev, "IRQ %s ausente no DT\n",
++					pmi632_irqs[i].name);
++				return irq;
++			}
++			continue;
++		}
++		ret = devm_request_threaded_irq(chip->dev, irq, NULL,
++						pmi632_irqs[i].handler,
++						IRQF_ONESHOT,
++						pmi632_irqs[i].name, chip);
++		if (ret) {
++			dev_err(chip->dev, "IRQ %s: %d\n",
++				pmi632_irqs[i].name, ret);
++			return ret;
++		}
++		if (pmi632_irqs[i].wake)
++			enable_irq_wake(irq);	/* erro nao e fatal */
++	}
++	return 0;
++}
++
++/* ------------------------------------------------------------------ */
++/* power_supply "usb"                                                 */
++/* ------------------------------------------------------------------ */
++static enum power_supply_property pmi632_usb_props[] = {
++	POWER_SUPPLY_PROP_PRESENT,
++	POWER_SUPPLY_PROP_ONLINE,
++	POWER_SUPPLY_PROP_USB_TYPE,
++	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
++	POWER_SUPPLY_PROP_CURRENT_MAX,
++};
++
++static int pmi632_usb_get_prop(struct power_supply *psy,
++			       enum power_supply_property psp,
++			       union power_supply_propval *val)
++{
++	struct pmi632_charger *chip = power_supply_get_drvdata(psy);
++	u8 stat;
++	int ret;
++
++	switch (psp) {
++	case POWER_SUPPLY_PROP_PRESENT:
++		val->intval = pmi632_usb_present(chip);
++		return 0;
++	case POWER_SUPPLY_PROP_ONLINE:
++		/* Downstream: USE_USBIN + fonte valida. */
++		ret = pmi632_read(chip, POWER_PATH_STATUS, &stat);
++		if (ret)
++			return ret;
++		val->intval = !!(stat & USE_USBIN_BIT) &&
++			      !!(stat & VALID_INPUT_POWER_SOURCE_BIT);
++		return 0;
++	case POWER_SUPPLY_PROP_USB_TYPE:
++		val->intval = chip->usb_type;
++		return 0;
++	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
++		val->intval = chip->icl_applied_ua;
++		return 0;
++	case POWER_SUPPLY_PROP_CURRENT_MAX:
++		/* ICL assentado no DCDC (downstream: icl_stat). */
++		return pmi632_get_param(chip, ICL_STATUS,
++					ICL_MIN_UA, ICL_STEP_UA,
++					&val->intval);
++	default:
++		return -EINVAL;
++	}
++}
++
++static int pmi632_usb_set_prop(struct power_supply *psy,
++			       enum power_supply_property psp,
++			       const union power_supply_propval *val)
++{
++	struct pmi632_charger *chip = power_supply_get_drvdata(psy);
++	int ret;
++
++	if (psp != POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT)
++		return -EINVAL;
++	mutex_lock(&chip->lock);
++	chip->icl_user_cap_ua = pmi632_clamp_icl(chip, val->intval);
++	ret = pmi632_apply_icl_locked(chip);
++	mutex_unlock(&chip->lock);
++	return ret;
++}
++
++static int pmi632_usb_writeable(struct power_supply *psy,
++				enum power_supply_property psp)
++{
++	return psp == POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT;
++}
++
++static const enum power_supply_usb_type pmi632_usb_types[] = {
++	POWER_SUPPLY_USB_TYPE_UNKNOWN,
++	POWER_SUPPLY_USB_TYPE_SDP,
++	POWER_SUPPLY_USB_TYPE_DCP,
++	POWER_SUPPLY_USB_TYPE_CDP,
++};
++
++static const struct power_supply_desc pmi632_usb_desc = {
++	.name = "usb",
++	.type = POWER_SUPPLY_TYPE_USB,
++	.usb_types = pmi632_usb_types,
++	.num_usb_types = ARRAY_SIZE(pmi632_usb_types),
++	.properties = pmi632_usb_props,
++	.num_properties = ARRAY_SIZE(pmi632_usb_props),
++	.get_property = pmi632_usb_get_prop,
++	.set_property = pmi632_usb_set_prop,
++	.property_is_writeable = pmi632_usb_writeable,
++};
++
++/* ------------------------------------------------------------------ */
++/* power_supply "battery" (minimo; gauge e outra frente)              */
++/* ------------------------------------------------------------------ */
++static enum power_supply_property pmi632_batt_props[] = {
++	POWER_SUPPLY_PROP_PRESENT,
++	POWER_SUPPLY_PROP_STATUS,
++	POWER_SUPPLY_PROP_HEALTH,
++	POWER_SUPPLY_PROP_CHARGE_TYPE,
++	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
++	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX,
++	POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE,
++	POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE_MAX,
++	/*
++	 * TODO(degrau4/qg): CAPACITY, VOLTAGE_NOW, CURRENT_NOW, TEMP
++	 * vem do QGauge. Nao declarar aqui para nao publicar numero
++	 * inventado; quando o qg registrar o "battery", este psy sai.
++	 */
++};
++
++static int pmi632_batt_status(struct pmi632_charger *chip, int *status)
++{
++	u8 stat, en;
++	int ret;
++	bool online = pmi632_usb_present(chip);
++
++	ret = pmi632_read(chip, BATTERY_CHARGER_STATUS_1, &stat);
++	if (ret)
++		return ret;
++	stat &= BATTERY_CHARGER_STATUS_MASK;
++
++	/* Mapa simplificado do smblib_get_prop_batt_status. */
++	if (!online) {
++		*status = (stat == CHG_TERMINATE || stat == CHG_INHIBIT) ?
++			POWER_SUPPLY_STATUS_FULL :
++			POWER_SUPPLY_STATUS_DISCHARGING;
++		return 0;
++	}
++	switch (stat) {
++	case CHG_TRICKLE:
++	case CHG_PRE:
++	case CHG_FULLON:
++	case CHG_TAPER:
++		*status = POWER_SUPPLY_STATUS_CHARGING;
++		break;
++	case CHG_TERMINATE:
++	case CHG_INHIBIT:
++		*status = POWER_SUPPLY_STATUS_FULL;
++		break;
++	case CHG_DISABLE:
++	case CHG_PAUSE:
++		*status = POWER_SUPPLY_STATUS_NOT_CHARGING;
++		break;
++	default:
++		*status = POWER_SUPPLY_STATUS_UNKNOWN;
++		break;
++	}
++	if (*status == POWER_SUPPLY_STATUS_CHARGING &&
++	    !pmi632_read(chip, BATTERY_CHARGER_STATUS_5, &en) &&
++	    !(en & (ENABLE_TRICKLE_BIT | ENABLE_PRE_CHARGING_BIT |
++		    ENABLE_FULLON_MODE_BIT)))
++		*status = POWER_SUPPLY_STATUS_NOT_CHARGING;
++	return 0;
++}
++
++static int pmi632_batt_get_prop(struct power_supply *psy,
++				enum power_supply_property psp,
++				union power_supply_propval *val)
++{
++	struct pmi632_charger *chip = power_supply_get_drvdata(psy);
++	u8 stat;
++	int ret;
++
++	switch (psp) {
++	case POWER_SUPPLY_PROP_PRESENT:
++		ret = pmi632_read(chip, BATIF_OFF + INT_RT_STS_OFF, &stat);
++		if (ret)
++			return ret;
++		val->intval = !(stat & (BAT_THERM_OR_ID_MISSING_RT_STS_BIT |
++					BAT_TERMINAL_MISSING_RT_STS_BIT));
++		return 0;
++	case POWER_SUPPLY_PROP_STATUS:
++		return pmi632_batt_status(chip, &val->intval);
++	case POWER_SUPPLY_PROP_HEALTH:
++		ret = pmi632_read(chip, BATTERY_CHARGER_STATUS_2, &stat);
++		if (ret)
++			return ret;
++		val->intval = (stat & CHARGER_ERROR_BAT_OV_BIT) ?
++			POWER_SUPPLY_HEALTH_OVERVOLTAGE :
++			POWER_SUPPLY_HEALTH_GOOD;
++		return 0;
++	case POWER_SUPPLY_PROP_CHARGE_TYPE:
++		ret = pmi632_read(chip, BATTERY_CHARGER_STATUS_1, &stat);
++		if (ret)
++			return ret;
++		switch (stat & BATTERY_CHARGER_STATUS_MASK) {
++		case CHG_TRICKLE:
++		case CHG_PRE:
++			val->intval = POWER_SUPPLY_CHARGE_TYPE_TRICKLE;
++			break;
++		case CHG_FULLON:
++			val->intval = POWER_SUPPLY_CHARGE_TYPE_FAST;
++			break;
++		case CHG_TAPER:
++			val->intval = POWER_SUPPLY_CHARGE_TYPE_TAPER;
++			break;
++		default:
++			val->intval = POWER_SUPPLY_CHARGE_TYPE_NONE;
++			break;
++		}
++		return 0;
++	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
++		val->intval = chip->fcc_ua;
++		return 0;
++	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX:
++		val->intval = PMI632_FCC_MAX_UA;
++		return 0;
++	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE:
++		val->intval = chip->fv_uv;
++		return 0;
++	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE_MAX:
++		val->intval = PMI632_FV_MAX_UV;
++		return 0;
++	default:
++		return -EINVAL;
++	}
++}
++
++static int pmi632_batt_set_prop(struct power_supply *psy,
++				enum power_supply_property psp,
++				const union power_supply_propval *val)
++{
++	struct pmi632_charger *chip = power_supply_get_drvdata(psy);
++	int ret = 0;
++
++	mutex_lock(&chip->lock);
++	switch (psp) {
++	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
++		chip->fcc_ua = pmi632_clamp_fcc(chip, val->intval);
++		ret = pmi632_set_param(chip, CHGR_FAST_CHARGE_CURRENT_CFG,
++				       FCC_MIN_UA, FCC_STEP_UA, chip->fcc_ua);
++		break;
++	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE:
++		chip->fv_uv = pmi632_clamp_fv(chip, val->intval);
++		ret = pmi632_set_param(chip, CHGR_FLOAT_VOLTAGE_CFG,
++				       FV_MIN_UV, FV_STEP_UV, chip->fv_uv);
++		break;
++	default:
++		ret = -EINVAL;
++		break;
++	}
++	mutex_unlock(&chip->lock);
++	return ret;
++}
++
++static int pmi632_batt_writeable(struct power_supply *psy,
++				 enum power_supply_property psp)
++{
++	return psp == POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT ||
++	       psp == POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE;
++}
++
++static const struct power_supply_desc pmi632_batt_desc = {
++	.name = "battery",
++	.type = POWER_SUPPLY_TYPE_BATTERY,
++	.properties = pmi632_batt_props,
++	.num_properties = ARRAY_SIZE(pmi632_batt_props),
++	.get_property = pmi632_batt_get_prop,
++	.set_property = pmi632_batt_set_prop,
++	.property_is_writeable = pmi632_batt_writeable,
++};
++
++/* ------------------------------------------------------------------ */
++/* Init de hardware                                                   */
++/* ------------------------------------------------------------------ */
++static int pmi632_hw_init(struct pmi632_charger *chip)
++{
++	u8 type, subtype, mode;
++	int ret;
++
++	/*
++	 * Identidade do periferico CHGR: so loga. Os valores esperados
++	 * de type/subtype do bloco SMB5 nao foram confirmados no
++	 * downstream (la quem identifica e o qpnp-revid do PMIC,
++	 * subtype 0x25 do PMI632) — nao inventar gate.
++	 * TODO(degrau4): confirmar type/subtype do CHGR em bancada ou
++	 * via frente de identidade e so entao recusar hardware errado.
++	 */
++	if (!pmi632_read(chip, CHGR_OFF + PERPH_TYPE_OFF, &type) &&
++	    !pmi632_read(chip, CHGR_OFF + PERPH_SUBTYPE_OFF, &subtype))
++		dev_info(chip->dev, "CHGR type=0x%02x subtype=0x%02x\n",
++			 type, subtype);
++
++	/*
++	 * Sem HVDCP/QC/AFC: desliga enable, auth e autonomo, e trava
++	 * o adapter allow em 5 V. (Downstream SDM439: HVDCP_EN = 0;
++	 * os outros dois bits sao cinto-e-suspensorio com bits
++	 * confirmados no smb5-reg.h.)
++	 */
++	ret = pmi632_update(chip, USBIN_OPTIONS_1_CFG,
++			    HVDCP_AUTH_ALG_EN_CFG_BIT |
++			    HVDCP_AUTONOMOUS_MODE_EN_CFG_BIT |
++			    HVDCP_EN_BIT, 0);
++	if (ret)
++		return ret;
++	ret = pmi632_write(chip, USBIN_ADAPTER_ALLOW_CFG,
++			   USBIN_ADAPTER_ALLOW_5V);
++	if (ret)
++		return ret;
++
++	/* ICL sem override pos-APSD: quem manda e o nosso teto. */
++	ret = pmi632_update(chip, USBIN_LOAD_CFG,
++			    ICL_OVERRIDE_AFTER_APSD_BIT, 0);
++	if (ret)
++		return ret;
++
++	/*
++	 * Micro-USB: loga o modo e habilita a IRQ de mudanca de
++	 * estado (downstream smb5_configure_micro_usb). Nao forca
++	 * modo nenhum: quem define o conector e a placa/DTBO.
++	 */
++	if (!pmi632_read(chip, TYPEC_MICRO_USB_MODE, &mode))
++		dev_info(chip->dev, "micro-USB mode reg=0x%02x\n", mode);
++	ret = pmi632_update(chip, TYPE_C_INTERRUPT_EN_CFG_2,
++			    MICRO_USB_STATE_CHANGE_INT_EN_BIT,
++			    MICRO_USB_STATE_CHANGE_INT_EN_BIT);
++	if (ret)
++		return ret;
++
++	ret = pmi632_wdog_config(chip);
++	if (ret)
++		return ret;
++
++	/*
++	 * TODO(degrau4): JEITA de hardware (CHGR +0x90..), iterm
++	 * (CHGR +0x67..+0x6a, escala 1525 do PMI632), recharge
++	 * threshold, AICL, mitigation termica, flash-disable por SOC.
++	 * Tudo isso depende do perfil stock; sem ele, default do
++	 * bootloader + tetos duros acima. Nao e estado final.
++	 */
++	return 0;
++}
++
++/*
++ * Perfil de bateria via monitored-battery (simple-battery), se o
++ * DT trouxer. Valores do DT so podem ABAIXAR os tetos.
++ */
++static void pmi632_read_battery_info(struct pmi632_charger *chip)
++{
++	struct power_supply_battery_info info;
++	int ret;
++
++	chip->fcc_ua = PMI632_FCC_DEFAULT_UA;
++	chip->fv_uv = PMI632_FV_DEFAULT_UV;
++
++	ret = power_supply_get_battery_info(chip->batt_psy, &info);
++	if (ret) {
++		dev_warn(chip->dev,
++			 "sem monitored-battery (%d): FCC=%d uA FV=%d uV (TODO perfil stock)\n",
++			 ret, chip->fcc_ua, chip->fv_uv);
++		return;
++	}
++	if (info.constant_charge_current_max_ua > 0)
++		chip->fcc_ua = pmi632_clamp_fcc(chip,
++					info.constant_charge_current_max_ua);
++	if (info.constant_charge_voltage_max_uv > 0)
++		chip->fv_uv = pmi632_clamp_fv(chip,
++					info.constant_charge_voltage_max_uv);
++	dev_info(chip->dev, "perfil DT: FCC=%d uA FV=%d uV (clampados)\n",
++		 chip->fcc_ua, chip->fv_uv);
++}
++
++/* ------------------------------------------------------------------ */
++/* Probe / remove / PM                                                */
++/* ------------------------------------------------------------------ */
++static int pmi632_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct pmi632_charger *chip;
++	struct power_supply_config usb_cfg = { };
++	struct power_supply_config batt_cfg = { };
++	static char *supplied_to[] = { "battery" };
++	u32 reg;
++	int ret;
++
++	chip = devm_kzalloc(dev, sizeof(*chip), GFP_KERNEL);
++	if (!chip)
++		return -ENOMEM;
++	chip->dev = dev;
++	mutex_init(&chip->lock);
++	INIT_DELAYED_WORK(&chip->wdog_work, pmi632_wdog_work);
++	INIT_DELAYED_WORK(&chip->apsd_work, pmi632_apsd_work);
++	chip->usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
++	chip->icl_user_cap_ua = PMI632_ICL_MAX_UA;
++	chip->icl_apsd_ua = PMI632_ICL_SDP_UA;
++	chip->icl_applied_ua = PMI632_ICL_SDP_UA;
++	platform_set_drvdata(pdev, chip);
++
++	/* Padrao dos filhos SPMI da ACK: regmap e do pai MFD. */
++	chip->regmap = dev_get_regmap(dev->parent, NULL);
++	if (!chip->regmap) {
++		dev_err(dev, "sem regmap do pai (MFD qcom-spmi-pmic)\n");
++		return -ENODEV;
++	}
++	ret = of_property_read_u32(dev->of_node, "reg", &reg);
++	if (ret) {
++		/*
++		 * TODO(degrau4/DTS): reg = <0x1000 0x700> no no do
++		 * charger. Sem reg, assume a base downstream do CHGR
++		 * para o rascunho nao depender da frente de DTS.
++		 */
++		dev_warn(dev, "sem reg no DT, assumindo base 0x1000\n");
++		reg = 0x1000;
++	}
++	chip->base = reg;
++
++	chip->dpdm_reg = devm_regulator_get_optional(dev, "dpdm");
++	if (IS_ERR(chip->dpdm_reg)) {
++		ret = PTR_ERR(chip->dpdm_reg);
++		if (ret == -EPROBE_DEFER)
++			return ret;
++		chip->dpdm_reg = NULL;	/* sem DPDM: segue sem */
++	}
++
++	/*
++	 * Ordem segura: primeiro clampa o que o bootloader deixou
++	 * (FCC/ICL no piso, HVDCP off), so depois registra psy,
++	 * le perfil, programa limites finais e habilita charging.
++	 */
++	chip->fcc_ua = PMI632_FCC_DEFAULT_UA;
++	chip->fv_uv = PMI632_FV_DEFAULT_UV;
++	mutex_lock(&chip->lock);
++	ret = pmi632_apply_limits_locked(chip);
++	mutex_unlock(&chip->lock);
++	if (ret) {
++		dev_err(dev, "falha ao clampar limites iniciais: %d\n", ret);
++		return ret;
++	}
++	ret = pmi632_hw_init(chip);
++	if (ret) {
++		dev_err(dev, "hw_init falhou: %d\n", ret);
++		return ret;
++	}
++
++	usb_cfg.drv_data = chip;
++	usb_cfg.of_node = dev->of_node;
++	usb_cfg.supplied_to = supplied_to;
++	usb_cfg.num_supplicants = ARRAY_SIZE(supplied_to);
++	chip->usb_psy = devm_power_supply_register(dev, &pmi632_usb_desc,
++						   &usb_cfg);
++	if (IS_ERR(chip->usb_psy))
++		return PTR_ERR(chip->usb_psy);
++
++	batt_cfg.drv_data = chip;
++	batt_cfg.of_node = dev->of_node;
++	chip->batt_psy = devm_power_supply_register(dev, &pmi632_batt_desc,
++						    &batt_cfg);
++	if (IS_ERR(chip->batt_psy))
++		return PTR_ERR(chip->batt_psy);
++
++	/* Perfil do DT (so abaixa tetos) e limites finais. */
++	pmi632_read_battery_info(chip);
++	mutex_lock(&chip->lock);
++	ret = pmi632_apply_limits_locked(chip);
++	mutex_unlock(&chip->lock);
++	if (ret)
++		return ret;
++
++	ret = pmi632_request_irqs(pdev, chip);
++	if (ret)
++		return ret;
++
++	/* Habilita charging so com limites ja programados. */
++	ret = pmi632_update(chip, CHARGING_ENABLE_CMD,
++			    CHARGING_ENABLE_CMD_BIT,
++			    CHARGING_ENABLE_CMD_BIT);
++	if (ret)
++		return ret;
++
++	/* Se bootou plugado, classifica a fonte ja no probe. */
++	pmi632_plugin_handle(chip);
++	schedule_delayed_work(&chip->wdog_work,
++			      msecs_to_jiffies(WDOG_PET_INTERVAL_MS));
++
++	dev_info(dev, "PMI632 SMB5: FCC=%d uA FV=%d uV ICL<=%d uA, BC1.2/5V\n",
++		 chip->fcc_ua, chip->fv_uv, PMI632_ICL_MAX_UA);
++	return 0;
++}
++
++static int pmi632_remove(struct platform_device *pdev)
++{
++	struct pmi632_charger *chip = platform_get_drvdata(pdev);
++
++	cancel_delayed_work_sync(&chip->wdog_work);
++	cancel_delayed_work_sync(&chip->apsd_work);
++	/*
++	 * Rascunho conservador: desliga charging e volta o ICL ao
++	 * piso ao sair, para nao deixar o HW com limite nosso sem
++	 * ninguem petando o watchdog. TODO(degrau4): decidir se o
++	 * comportamento final e este ou entregar de volta ao
++	 * estado do bootloader (APSD forcado, como no downstream).
++	 */
++	pmi632_update(chip, CHARGING_ENABLE_CMD,
++		      CHARGING_ENABLE_CMD_BIT, 0);
++	mutex_lock(&chip->lock);
++	chip->icl_apsd_ua = PMI632_ICL_SDP_UA;
++	pmi632_apply_icl_locked(chip);
++	mutex_unlock(&chip->lock);
++	pmi632_dpdm_enable(chip, false);
++	return 0;
++}
++
++static int pmi632_resume(struct device *dev)
++{
++	struct pmi632_charger *chip = dev_get_drvdata(dev);
++	int ret;
++
++	/* Reafirma limites e pet apos suspend (estado pode ter mudado). */
++	mutex_lock(&chip->lock);
++	ret = pmi632_apply_limits_locked(chip);
++	mutex_unlock(&chip->lock);
++	if (!ret)
++		pmi632_plugin_handle(chip);
++	return ret;
++}
++
++static SIMPLE_DEV_PM_OPS(pmi632_pm_ops, NULL, pmi632_resume);
++
++static const struct of_device_id pmi632_of_match[] = {
++	{ .compatible = "qcom,pmi632-charger" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, pmi632_of_match);
++
++static struct platform_driver pmi632_driver = {
++	.driver = {
++		.name = "qcom-pmi632-charger",
++		.of_match_table = pmi632_of_match,
++		.pm = &pmi632_pm_ops,
++	},
++	.probe = pmi632_probe,
++	.remove = pmi632_remove,
++};
++module_platform_driver(pmi632_driver);
++
++MODULE_DESCRIPTION("Qualcomm PMI632 SMB5 charger (degrau 4 A01)");
++MODULE_LICENSE("GPL v2");
+diff --git a/drivers/power/supply/qcom_pmi632_qg.c b/drivers/power/supply/qcom_pmi632_qg.c
+new file mode 100644
+index 000000000..be576ae7b
+--- /dev/null
++++ b/drivers/power/supply/qcom_pmi632_qg.c
+@@ -0,0 +1,478 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Rascunho degrau 4 / frente 6: QGauge do PMI632, read-only, espírito 5.10.
++ *
++ * NÃO é o qcom_qg upstream (série nov/2026) nem transplante do downstream
++ * 4.9: é um esqueleto pra validar registradores no bring-up do A01 antes
++ * do charger SMB5 existir. Ver RELATORIO.md ao lado pra fontes e TODOs.
++ *
++ * Registradores/escalas: downstream qpnp-qg (qg-reg.h, qg-defs.h,
++ * qg-util.c). SOC é derivado de OCV (sem coulomb counting, igual ao
++ * upstream); status é derivado de power_supply_am_i_supplied() e mente
++ * descarregando plugado — limitação conhecida, não bug escondido.
++ *
++ * Nada aqui escreve em registrador de configuração nem em SDAM. As únicas
++ * escritas são as que o próprio downstream faz pra ler: hold do burst-avg
++ * (DATA_CTL2) e limpar o STATUS2 sticky após a leitura.
++ */
++
++#include <linux/bitfield.h>
++#include <linux/iio/consumer.h>
++#include <linux/module.h>
++#include <linux/nvmem-consumer.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/power_supply.h>
++#include <linux/regmap.h>
++#include <linux/slab.h>
++
++/* qg-reg.h (downstream) */
++#define QG_PERPH_TYPE_REG		0x04
++#define QG_TYPE				0x0d
++
++#define QG_STATUS1_REG			0x08
++#define QG_OK_BIT			BIT(7)
++#define QG_BATTERY_PRESENT_BIT		BIT(0)
++
++#define QG_STATUS2_REG			0x09	/* sticky: ler limpa (write 0) */
++#define QG_GOOD_OCV_BIT			BIT(1)
++
++#define QG_DATA_CTL2_REG		0x42
++#define QG_BURST_AVG_HOLD_BIT		BIT(0)
++
++#define QG_S7_PON_OCV_V_DATA0_REG	0x70
++#define QG_S3_GOOD_OCV_V_DATA0_REG	0x74
++#define QG_LAST_ADC_V_DATA0_REG		0xc0
++#define QG_LAST_BURST_AVG_I_DATA0_REG	0xc6
++
++/* qg-defs.h (downstream): escalas confirmadas, não mexer sem fonte */
++#define QG_V_RAW_TO_UV(raw)	div_u64(194637ULL * (u64)(raw), 1000)
++#define QG_I_RAW_TO_UA(raw)	div_s64(152588LL * (s64)(raw), 1000)
++
++struct pmi632_qg {
++	struct device *dev;
++	struct regmap *regmap;	/* do pai SPMI, como no downstream */
++	u32 base;		/* 0x4800 no PMI632 (dtsi downstream) */
++	struct power_supply *psy;
++	struct power_supply_battery_info *info; /* monitored-battery, pode faltar */
++	struct iio_channel *bat_therm;		/* opcional; ver RELATORIO §5 */
++	/* SDAM via NVMEM, só leitura. TODO: nomes das cells são proposta
++	 * local; alinhar com o binding do qcom_qg upstream antes do DTS. */
++	struct nvmem_cell *sdam_valid;
++	struct nvmem_cell *sdam_soc;
++	struct nvmem_cell *sdam_ocv;
++};
++
++/* Palavra de dados do QG: 2 bytes little-endian (qg_read_raw_data). */
++static int qg_read16(struct pmi632_qg *qg, u32 offset, u16 *val)
++{
++	u8 buf[2];
++	int rc;
++
++	rc = regmap_bulk_read(qg->regmap, qg->base + offset, buf, sizeof(buf));
++	if (rc)
++		return rc;
++	*val = buf[0] | (buf[1] << 8);
++	return 0;
++}
++
++static int qg_read_status1(struct pmi632_qg *qg, u32 *status)
++{
++	return regmap_read(qg->regmap, qg->base + QG_STATUS1_REG, status);
++}
++
++/* Direta: STATUS1.BATTERY_PRESENT (is_battery_present downstream). */
++static int qg_present(struct pmi632_qg *qg, int *present)
++{
++	u32 status;
++	int rc = qg_read_status1(qg, &status);
++
++	if (rc)
++		return rc;
++	*present = !!(status & QG_BATTERY_PRESENT_BIT);
++	return 0;
++}
++
++/*
++ * Direta: LAST_ADC_V (qg_get_battery_voltage downstream).
++ * Downstream finge 3,7 V sem bateria; aqui -ENODATA, quem lê decide.
++ */
++static int qg_voltage_now(struct pmi632_qg *qg, int *uv)
++{
++	int present, rc;
++	u16 raw;
++
++	rc = qg_present(qg, &present);
++	if (rc)
++		return rc;
++	if (!present)
++		return -ENODATA;
++	rc = qg_read16(qg, QG_LAST_ADC_V_DATA0_REG, &raw);
++	if (rc)
++		return rc;
++	*uv = QG_V_RAW_TO_UV(raw);
++	return 0;
++}
++
++/*
++ * Direta: LAST_BURST_AVG_I com hold (qg_get_battery_current downstream).
++ *
++ * TODO sinal: downstream entrega carregando = negativo (fg-alg.c nega
++ * pra TTF; ESR_CHG_MIN_IBAT_UA = -450000). Mantido o sinal cru aqui;
++ * confirmar a convenção esperada (health HAL / qcom_qg upstream) antes
++ * de integrar. Não inverter no chute.
++ */
++static int qg_current_now(struct pmi632_qg *qg, int *ua)
++{
++	int present, rc, rc2;
++	u16 raw;
++
++	rc = qg_present(qg, &present);
++	if (rc)
++		return rc;
++	if (!present)
++		return -ENODATA;
++
++	rc = regmap_update_bits(qg->regmap, qg->base + QG_DATA_CTL2_REG,
++				QG_BURST_AVG_HOLD_BIT, QG_BURST_AVG_HOLD_BIT);
++	if (rc)
++		return rc;
++	rc = qg_read16(qg, QG_LAST_BURST_AVG_I_DATA0_REG, &raw);
++	rc2 = regmap_update_bits(qg->regmap, qg->base + QG_DATA_CTL2_REG,
++				 QG_BURST_AVG_HOLD_BIT, 0);
++	if (rc)
++		return rc;
++	if (rc2)
++		return rc2;
++
++	*ua = QG_I_RAW_TO_UA(sign_extend32(raw, 15));
++	return 0;
++}
++
++/*
++ * Direta com validade parcial: S3_GOOD_OCV se GOOD_OCV, senão S7_PON_OCV
++ * (qg_read_ocv downstream). STATUS2 é sticky: downstream escreve 0 pra
++ * limpar após ler (qg-util.c is_sticky_register) — efeito colateral
++ * herdado, coordenar se outro driver (charger/BCL) também ler.
++ * Sem GOOD_OCV o OCV de PON pode estar velho; upstream admite -ENODATA
++ * em voltage_ocv. TODO: decidir se PON velho vale ou vira -ENODATA.
++ */
++static int qg_voltage_ocv(struct pmi632_qg *qg, int *uv)
++{
++	u32 status2;
++	u16 raw;
++	int rc;
++
++	rc = regmap_read(qg->regmap, qg->base + QG_STATUS2_REG, &status2);
++	if (rc)
++		return rc;
++	rc = regmap_write(qg->regmap, qg->base + QG_STATUS2_REG, 0);
++	if (rc)
++		return rc;
++
++	if (status2 & QG_GOOD_OCV_BIT)
++		rc = qg_read16(qg, QG_S3_GOOD_OCV_V_DATA0_REG, &raw);
++	else
++		rc = qg_read16(qg, QG_S7_PON_OCV_V_DATA0_REG, &raw);
++	if (rc)
++		return rc;
++	if (!raw)
++		return -ENODATA;
++	*uv = QG_V_RAW_TO_UV(raw);
++	return 0;
++}
++
++/*
++ * Direta via outro bloco: NTC no ADC5 (downstream VADC_BAT_THERM_PU1
++ * 0x2a, deci°C). No 5.10 falta a entrada bat_therm em adc5_chans_pmic[]
++ * e a scale function não foi confirmada (RELATORIO §5), então o canal
++ * é opcional e sem ele é -ENODATA — downstream finge 250 deci°C sem
++ * bateria, não copiado.
++ * IIO_TEMP processed sai em mili°C; psy TEMP é deci°C.
++ */
++static int qg_temp(struct pmi632_qg *qg, int *decic)
++{
++	int millic, rc;
++
++	if (!qg->bat_therm)
++		return -ENODATA;
++	rc = iio_read_channel_processed(qg->bat_therm, &millic);
++	if (rc)
++		return rc;
++	*decic = millic / 100;
++	return 0;
++}
++
++/*
++ * SDAM só leitura (fallback/log). Encoding downstream: VALID=1,
++ * SOC em %, OCV em µV (RELATORIO §6). Nunca escrever nesta fase: o
++ * estado é do downstream/PBS e o stock espera ele intacto ao voltar.
++ * TODO: endianness do nvmem_cell_read_u32 sobre qcom-spmi-sdam.
++ */
++static int qg_sdam_soc(struct pmi632_qg *qg, int *soc)
++{
++	u32 valid, val;
++	int rc;
++
++	if (!qg->sdam_valid || !qg->sdam_soc)
++		return -ENODATA;
++	rc = nvmem_cell_read_u32(qg->dev, "valid", &valid);
++	if (rc || valid != 1)
++		return rc ? rc : -ENODATA;
++	rc = nvmem_cell_read_u32(qg->dev, "soc", &val);
++	if (rc)
++		return rc;
++	if (val > 100)
++		return -ENODATA;
++	*soc = val;
++	return 0;
++}
++
++/*
++ * Derivada: OCV -> % pela tabela do monitored-battery
++ * (power_supply_batinfo_ocv2cap, existe no 5.10). Sem coulomb counting,
++ * igual ao qcom_qg upstream. Sem tabela (perfil Samsung do DTBO stock
++ * ainda não extraído) cai pro SOC do SDAM rotulado, senão -ENODATA.
++ * Nunca inventar tabela nem %.
++ */
++static int qg_capacity(struct pmi632_qg *qg, int *soc)
++{
++	int ocv_uv, decic, temp_c, rc;
++
++	rc = qg_voltage_ocv(qg, &ocv_uv);
++	if (!rc && qg->info) {
++		/* TODO: sem temp, 25 °C é convenção, não medição. */
++		temp_c = qg_temp(qg, &decic) ? 25 : decic / 10;
++		rc = power_supply_batinfo_ocv2cap(qg->info, ocv_uv, temp_c);
++		if (rc >= 0) {
++			*soc = clamp(rc, 0, 100);
++			return 0;
++		}
++	}
++	return qg_sdam_soc(qg, soc);
++}
++
++/*
++ * Derivada fraca: am_i_supplied (limitação declarada do upstream:
++ * CHARGING com USB plugado mesmo descarregando). FULL/NOT_CHARGING
++ * exigem o charger SMB5 — TODO quando ele entrar, status/health
++ * downstream são dele, não do QG.
++ */
++static int qg_status(struct pmi632_qg *qg, int *status)
++{
++	int present, rc;
++
++	rc = qg_present(qg, &present);
++	if (rc)
++		return rc;
++	if (!present) {
++		*status = POWER_SUPPLY_STATUS_UNKNOWN;
++		return 0;
++	}
++	rc = power_supply_am_i_supplied(qg->psy);
++	if (rc < 0)
++		return rc;
++	*status = rc ? POWER_SUPPLY_STATUS_CHARGING
++		     : POWER_SUPPLY_STATUS_DISCHARGING;
++	return 0;
++}
++
++/*
++ * Derivada: presente + QG_OK = GOOD; temp fora da faixa do battery-info
++ * = COLD/OVERHEAT. Sem temp, GOOD é só "presente e gauge OK", não
++ * diagnóstico. Health de verdade (OV/OC/timers) é do charger.
++ */
++static int qg_health(struct pmi632_qg *qg, int *health)
++{
++	u32 status1;
++	int decic, rc;
++
++	rc = qg_read_status1(qg, &status1);
++	if (rc)
++		return rc;
++	if (!(status1 & QG_BATTERY_PRESENT_BIT) || !(status1 & QG_OK_BIT)) {
++		*health = POWER_SUPPLY_HEALTH_UNKNOWN;
++		return 0;
++	}
++	if (qg->info && !qg_temp(qg, &decic)) {
++		if (qg->info->temp_max && decic / 10 > qg->info->temp_max) {
++			*health = POWER_SUPPLY_HEALTH_OVERHEAT;
++			return 0;
++		}
++		if (qg->info->temp_min && decic / 10 < qg->info->temp_min) {
++			*health = POWER_SUPPLY_HEALTH_COLD;
++			return 0;
++		}
++	}
++	*health = POWER_SUPPLY_HEALTH_GOOD;
++	return 0;
++}
++
++static int qg_get_property(struct power_supply *psy,
++			   enum power_supply_property psp,
++			   union power_supply_propval *val)
++{
++	struct pmi632_qg *qg = power_supply_get_drvdata(psy);
++
++	switch (psp) {
++	case POWER_SUPPLY_PROP_PRESENT:
++		return qg_present(qg, &val->intval);
++	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
++		return qg_voltage_now(qg, &val->intval);
++	case POWER_SUPPLY_PROP_CURRENT_NOW:
++		return qg_current_now(qg, &val->intval);
++	case POWER_SUPPLY_PROP_VOLTAGE_OCV:
++		return qg_voltage_ocv(qg, &val->intval);
++	case POWER_SUPPLY_PROP_CAPACITY:
++		return qg_capacity(qg, &val->intval);
++	case POWER_SUPPLY_PROP_TEMP:
++		return qg_temp(qg, &val->intval);
++	case POWER_SUPPLY_PROP_STATUS:
++		return qg_status(qg, &val->intval);
++	case POWER_SUPPLY_PROP_HEALTH:
++		return qg_health(qg, &val->intval);
++	default:
++		return -EINVAL;
++	}
++}
++
++static enum power_supply_property qg_props[] = {
++	POWER_SUPPLY_PROP_PRESENT,
++	POWER_SUPPLY_PROP_VOLTAGE_NOW,
++	POWER_SUPPLY_PROP_CURRENT_NOW,
++	POWER_SUPPLY_PROP_VOLTAGE_OCV,
++	POWER_SUPPLY_PROP_CAPACITY,
++	POWER_SUPPLY_PROP_TEMP,
++	POWER_SUPPLY_PROP_STATUS,
++	POWER_SUPPLY_PROP_HEALTH,
++};
++
++/*
++ * Downstream o psy do QG é "bms"/TYPE_BMS e quem expõe battery é o
++ * charger. Aqui é "battery" porque o bring-up read-only ainda não tem
++ * SMB5; rever nome/tipo quando o charger entrar pra não duplicar.
++ */
++static const struct power_supply_desc qg_desc = {
++	.name = "bms",
++	.type = POWER_SUPPLY_TYPE_BATTERY,
++	.properties = qg_props,
++	.num_properties = ARRAY_SIZE(qg_props),
++	.get_property = qg_get_property,
++	/* TODO: external_power_changed -> power_supply_changed() quando
++	 * houver power-supplies no DTS apontando pro charger. */
++};
++
++static int pmi632_qg_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct power_supply_config cfg = {};
++	struct pmi632_qg *qg;
++	u32 type;
++	int rc;
++
++	qg = devm_kzalloc(dev, sizeof(*qg), GFP_KERNEL);
++	if (!qg)
++		return -ENOMEM;
++	qg->dev = dev;
++
++	/* Regmap do pai SPMI-pmic, padrão downstream. Exige a cola SPMI
++	 * (mfd criando este filho) já de pé; sem ela, -EPROBE_DEFER. */
++	qg->regmap = dev_get_regmap(dev->parent, NULL);
++	if (!qg->regmap)
++		return -EPROBE_DEFER;
++
++	rc = of_property_read_u32(dev->of_node, "reg", &qg->base);
++	if (rc)
++		return rc;
++
++	/* Identidade: PERPH_TYPE tem que ser QG (0x0d), como downstream. */
++	rc = regmap_read(qg->regmap, qg->base + QG_PERPH_TYPE_REG, &type);
++	if (rc)
++		return rc;
++	if (type != QG_TYPE) {
++		dev_err(dev, "perph type %#x != QG %#x em %#x\n",
++			type, QG_TYPE, qg->base);
++		return -ENODEV;
++	}
++
++	/* Canal de temp opcional: sem ele TEMP/CAPACITY degradam, não
++	 * fingem valor. TODO binding io-channels (RELATORIO §5). */
++	qg->bat_therm = devm_iio_channel_get(dev, "bat-therm");
++	if (IS_ERR(qg->bat_therm)) {
++		if (PTR_ERR(qg->bat_therm) == -EPROBE_DEFER)
++			return -EPROBE_DEFER;
++		dev_warn(dev, "sem canal bat-therm (%ld), TEMP=-ENODATA\n",
++			 PTR_ERR(qg->bat_therm));
++		qg->bat_therm = NULL;
++	}
++
++	/* SDAM opcional, só leitura. TODO nomes das cells (binding). */
++	qg->sdam_valid = devm_nvmem_cell_get(dev, "valid");
++	if (IS_ERR(qg->sdam_valid))
++		qg->sdam_valid = NULL;
++	qg->sdam_soc = devm_nvmem_cell_get(dev, "soc");
++	if (IS_ERR(qg->sdam_soc))
++		qg->sdam_soc = NULL;
++	qg->sdam_ocv = devm_nvmem_cell_get(dev, "ocv-uv");
++	if (IS_ERR(qg->sdam_ocv))
++		qg->sdam_ocv = NULL;
++
++	cfg.drv_data = qg;
++	cfg.of_node = dev->of_node;
++	qg->psy = devm_power_supply_register(dev, &qg_desc, &cfg);
++	if (IS_ERR(qg->psy))
++		return PTR_ERR(qg->psy);
++
++	/* Tabela OCV do monitored-battery; sem ela CAPACITY degrada.
++	 * Perfil tem que vir do DTBO stock Samsung, nunca de QRD. */
++	qg->info = devm_kzalloc(dev, sizeof(*qg->info), GFP_KERNEL);
++	if (!qg->info)
++		return -ENOMEM;
++	rc = power_supply_get_battery_info(qg->psy, qg->info);
++	if (rc) {
++		dev_warn(dev, "sem monitored-battery (%d), CAPACITY via SDAM/-ENODATA\n",
++			 rc);
++		qg->info = NULL;
++	}
++
++	platform_set_drvdata(pdev, qg);
++	dev_info(dev, "QG PMI632 read-only em %#x (degrau 4)\n",
++		 qg->base);
++	return 0;
++}
++
++static int pmi632_qg_remove(struct platform_device *pdev)
++{
++	struct pmi632_qg *qg = platform_get_drvdata(pdev);
++
++	if (qg->info)
++		power_supply_put_battery_info(qg->psy, qg->info);
++	return 0;
++}
++
++/*
++ * TODO binding: compatible é proposta local. Alinhar com o binding do
++ * qcom_qg upstream (PMI632/PM6150, nov/2026) antes de escrever DTS —
++ * este esqueleto valida registrador, não funda binding rival.
++ * IRQs downstream (batt-missing/vbat-low/vbat-empty/fifo-done/good-ocv)
++ * ficam pra quando houver power_supply_changed() por evento; bring-up
++ * read-only polla via get_property.
++ */
++static const struct of_device_id pmi632_qg_of_match[] = {
++	{ .compatible = "qcom,pmi632-qg" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, pmi632_qg_of_match);
++
++static struct platform_driver pmi632_qg_driver = {
++	.probe = pmi632_qg_probe,
++	.remove = pmi632_qg_remove,
++	.driver = {
++		.name = "qcom-pmi632-qg",
++		.of_match_table = pmi632_qg_of_match,
++	},
++};
++module_platform_driver(pmi632_qg_driver);
++
++MODULE_DESCRIPTION("PMI632 QGauge read-only (degrau 4 A01)");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/regulator/qcom_usb_vbus-regulator.c b/drivers/regulator/qcom_usb_vbus-regulator.c
+index 457788b50..286648377 100644
+--- a/drivers/regulator/qcom_usb_vbus-regulator.c
++++ b/drivers/regulator/qcom_usb_vbus-regulator.c
+@@ -80,6 +80,7 @@ static int qcom_usb_vbus_regulator_probe(struct platform_device *pdev)
+ }
+ 
+ static const struct of_device_id qcom_usb_vbus_regulator_match[] = {
++	{ .compatible = "qcom,pmi632-vbus-reg" },
+ 	{ .compatible = "qcom,pm8150b-vbus-reg" },
+ 	{ }
+ };
+diff --git a/drivers/remoteproc/qcom_wcnss.c b/drivers/remoteproc/qcom_wcnss.c
+index b745d4e68..8c957785e 100644
+--- a/drivers/remoteproc/qcom_wcnss.c
++++ b/drivers/remoteproc/qcom_wcnss.c
+@@ -17,6 +17,8 @@
+ #include <linux/of_address.h>
+ #include <linux/of_device.h>
+ #include <linux/platform_device.h>
++#include <linux/pm_domain.h>
++#include <linux/pm_runtime.h>
+ #include <linux/qcom_scm.h>
+ #include <linux/regulator/consumer.h>
+ #include <linux/remoteproc.h>
+@@ -54,6 +56,7 @@
+ struct wcnss_data {
+ 	size_t pmu_offset;
+ 	size_t spare_offset;
++	bool use_power_domains;
+ 
+ 	const struct wcnss_vreg_info *vregs;
+ 	size_t num_vregs;
+@@ -82,6 +85,8 @@ struct qcom_wcnss {
+ 
+ 	struct regulator_bulk_data *vregs;
+ 	size_t num_vregs;
++	struct device *pd_cx;
++	struct device *pd_mx;
+ 
+ 	struct completion start_done;
+ 	struct completion stop_done;
+@@ -131,6 +136,19 @@ static const struct wcnss_data pronto_v2_data = {
+ 	.num_vregs = 3,
+ };
+ 
++/* degrau 4: pronto-v3 (SDM439) — cx/mx sao power-domains RPM,
++ * unico regulator e vddpx 1,8V. Offsets pmu/spare iguais ao
++ * pronto-v2 (forma mainline; nao verificado em aparelho). */
++static const struct wcnss_data pronto_v3_data = {
++	.pmu_offset = 0x1004,
++	.spare_offset = 0x1088,
++	.use_power_domains = true,
++	.vregs = (struct wcnss_vreg_info[]) {
++		{ "vddpx", 1800000, 1800000, 0 },
++	},
++	.num_vregs = 1,
++};
++
+ void qcom_wcnss_assign_iris(struct qcom_wcnss *wcnss,
+ 			    struct qcom_iris *iris,
+ 			    bool use_48mhz_xo)
+@@ -228,9 +246,26 @@ static int wcnss_start(struct rproc *rproc)
+ 		goto release_iris_lock;
+ 	}
+ 
++	if (wcnss->pd_cx) {
++		ret = pm_runtime_get_sync(wcnss->pd_cx);
++		if (ret < 0)
++			goto release_iris_lock;
++	}
++	if (wcnss->pd_mx) {
++		ret = pm_runtime_get_sync(wcnss->pd_mx);
++		if (ret < 0) {
++			pm_runtime_put_sync(wcnss->pd_cx);
++			goto release_iris_lock;
++		}
++	}
+ 	ret = regulator_bulk_enable(wcnss->num_vregs, wcnss->vregs);
+-	if (ret)
++	if (ret) {
++		if (wcnss->pd_mx)
++			pm_runtime_put_sync(wcnss->pd_mx);
++		if (wcnss->pd_cx)
++			pm_runtime_put_sync(wcnss->pd_cx);
+ 		goto release_iris_lock;
++	}
+ 
+ 	ret = qcom_iris_enable(wcnss->iris);
+ 	if (ret)
+@@ -292,6 +327,12 @@ static int wcnss_stop(struct rproc *rproc)
+ 	if (ret)
+ 		dev_err(wcnss->dev, "failed to shutdown: %d\n", ret);
+ 
++	regulator_bulk_disable(wcnss->num_vregs, wcnss->vregs);
++	if (wcnss->pd_mx)
++		pm_runtime_put_sync(wcnss->pd_mx);
++	if (wcnss->pd_cx)
++		pm_runtime_put_sync(wcnss->pd_cx);
++
+ 	return ret;
+ }
+ 
+@@ -525,6 +566,19 @@ static int wcnss_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		goto free_rproc;
+ 
++	if (data->use_power_domains) {
++		wcnss->pd_cx = dev_pm_domain_attach_by_name(&pdev->dev, "cx");
++		if (IS_ERR(wcnss->pd_cx)) {
++			ret = PTR_ERR(wcnss->pd_cx);
++			goto free_rproc;
++		}
++		wcnss->pd_mx = dev_pm_domain_attach_by_name(&pdev->dev, "mx");
++		if (IS_ERR(wcnss->pd_mx)) {
++			ret = PTR_ERR(wcnss->pd_mx);
++			goto free_rproc;
++		}
++	}
++
+ 	ret = wcnss_request_irq(wcnss, pdev, "wdog", false, wcnss_wdog_interrupt);
+ 	if (ret < 0)
+ 		goto free_rproc;
+@@ -598,6 +652,7 @@ static const struct of_device_id wcnss_of_match[] = {
+ 	{ .compatible = "qcom,riva-pil", &riva_data },
+ 	{ .compatible = "qcom,pronto-v1-pil", &pronto_v1_data },
+ 	{ .compatible = "qcom,pronto-v2-pil", &pronto_v2_data },
++	{ .compatible = "qcom,pronto-v3-pil", &pronto_v3_data },
+ 	{ },
+ };
+ MODULE_DEVICE_TABLE(of, wcnss_of_match);
