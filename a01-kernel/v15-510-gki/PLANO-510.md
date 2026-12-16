@@ -166,3 +166,46 @@ A01. Manager v3.2.0 continua sendo o par dos kernels 4.9.
 - WiFi: wireless.docs.kernel.org wcn36xx
 - KernelSU-Next: github.com/KernelSU-Next/KernelSU-Next/releases
 - Samsung low-end: A12s 5.10 github.com/rsuntk/android_kernel_samsung_a12s-5.10 (com vendor novo, fora da ROM estável); A02s mainline wiki.nura.eco
+
+## Degrau 0 executado (2026-12-15/16)
+
+- Toolchain host compilada do fonte em `toolchain-host/` (sem apt/sudo):
+  m4 1.4.19, bison 3.8.2, flex 2.6.4, bc 1.07.1 (+ed/lzip de build).
+  Verificado em ambiente limpo; prefixo não pode ser movido (caminho
+  absoluto do m4 embutido).
+- Config: `gki_defconfig` + `a01q-510-degrau0.fragment` via
+  merge_config.sh + olddefconfig. Sem LTO/CFI/debug/BTF/KASAN/UBSAN/
+  IKHEADERS/MODULE_SIG/WERROR. Avisos de merge esperados (símbolos que
+  caem por dependência).
+- Compilador usado: clang 14.0.6 upstream (RHEL) + LLD 14.0.6, LLVM=1,
+  -j4. Desvio documentado: o pin oficial do android13-5.10 é
+  clang-r450784e (14.0.7, build.config.constants); a VM tem o
+  clang-google r450784d (14.0.6, mesma base llvm 4c603efb) já extraído,
+  que é o caminho preferido pra próximo build. O upstream compilou sem
+  erro; reprodutibilidade estrita com o manifest fica pendente.
+- Build interrompido uma vez por restart da VM (~1501 objetos), retomado
+  incremental com o mesmo compilador. **EXIT=0.**
+- Image: `Image-5.10.276-a01q-degrau0`, 25.135.112 B, sha256
+  `e4bdbf4a046afc7601e9afa341c5fb44516e60d3629778bc8b13b5d80802d8b6`,
+  `Linux kernel ARM64 boot executable Image, little-endian, 4K pages`,
+  versão embutida 5.10.276 SMP PREEMPT.
+- boot.img experimental: `boot-a01q-v15-510-gki-degrau0.img`,
+  67.108.864 B (64 MiB), sha256
+  `18fc1cacf041013e0da77595800fa7f0248038f01253b65ab7344b70e68b7ce7`,
+  via `repack-510.py` (doador v14: ramdisk+DTB+cmdline, header v2,
+  AVB recalculado, Image gzipada p/ 10.958.565 B). Auto-verificação do
+  script passou. **Não testado, esperado não bootar** (sem cola SDM439,
+  DTB stock não casa). Flash proibido sem backup TWRP novo fora do SD
+  formatado, bateria >50% e ordem explícita da Lizi. Rollback: TWRP
+  restore só boot v13/v14.
+- Release GitHub: NÃO criada. O helper atual não sobe asset
+  (uploads.github.com fora dos hosts registrados da credencial, sem
+  corpo binário). Artefatos locais com hash acima; publicar exige
+  registrar o host no fluxo seguro com aprovação da Lizi. Fonte/docs
+  sobem em `a01-kernel/v15-510-gki/` sem binário no git.
+- Pesquisa degrau 1 adiantada pelos helpers: DEGRAU1-GCC-RPMCC.md,
+  DEGRAU1-PINCTRL-REGULATOR.md, DEGRAU1-DTS-MINERACAO.md (DTB stock são
+  2 FDTs concatenados, placa de referência SDM439 MTP; painel/touch/
+  bateria vivem no DTBO — minerar DTBO é próximo passo),
+  DEGRAU1-WATCHDOG.md, DEGRAU-ION.md (ION existe na ACK, ABI v2 vs
+  legado MSM), DEGRAU-CHARGING-PMI632.md, DEGRAU-KERNELSU.md.
