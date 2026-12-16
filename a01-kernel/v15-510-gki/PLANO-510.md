@@ -236,3 +236,22 @@ boot.img degrau1 67.108.864 B sha256
 disabled no DTS). Flash proibido sem backup TWRP novo fora do SD
 formatado, bateria >50% e ordem explícita da Lizi. Degrau 2:
 ramoops/leitor, eMMC+regulators, USB adb, SPMI/charging.
+
+## Degrau 2 executado (2026-12-16)
+
+30 helpers + coordenador. Boot mínimo enxergável compilando:
+ramoops stock @9fb00000 (leitor = v14), eMMC+SD ligados sem CQE,
+regulators PM8953 filhos mínimos, SPMI filhos (pon/rtc/vadc/adc5/
+temp-alarm/gpio/mpp/sdam; charger fora), USB ChipIdea peripheral
++ femtoPHY 28nm (correção do ULPI do degrau 1), UART ligado,
+TSENS 11 zones hot, POWER_RESET_MSM, PANIC_TIMEOUT=0. Patch
+incremental `degrau2/0002-degrau2-boot-minimo.patch`, fragmento
+`a01q-510-degrau2.fragment`, relatório `degrau2/RELATORIO-DEGRAU2.md`.
+Image+DTB EXIT=0 zero warning; Image 29.067.776 B sha256
+584c09341526dea046a7385becef4e7ee9c22cfacc8ccb6da67e5506aa228bd8;
+DTB 16.933 B sha256
+29a222afd950be714dae86834fa4708c540a2a493178806db5425f81722cd2bd;
+boot.img 67.108.864 B sha256
+c959b672b37851bdb787d9a0b953dd81ada963274d8ed5873528a1fdfa452efc.
+Não testado, nada flashado. Flash proibido sem backup TWRP novo
+fora do SD formatado, bateria >50% e ordem explícita da Lizi.
