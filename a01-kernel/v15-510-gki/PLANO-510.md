@@ -209,3 +209,30 @@ A01. Manager v3.2.0 continua sendo o par dos kernels 4.9.
   bateria vivem no DTBO — minerar DTBO é próximo passo),
   DEGRAU1-WATCHDOG.md, DEGRAU-ION.md (ION existe na ACK, ABI v2 vs
   legado MSM), DEGRAU-CHARGING-PMI632.md, DEGRAU-KERNELSU.md.
+
+## Degrau 1 executado (2026-12-16)
+
+30 helpers + coordenador. Cola do SDM439 integrada na ACK 5.10 e
+compilando: GCC (`qcom,gcc-sdm439`), RPMCC (SDM439 usa
+`qcom,rpmcc-sdm429`), RPMPD (`qcom,sdm439-rpmpd`), regulators RPM
+PM8953, pinctrl-msm8917, watchdog com takeover/pet cedo, TSENS
+compatible, DTS novo `msm8937.dtsi`+`sdm439.dtsi`+`samsung-a01q.dts`
+(board-id omitido, não confirmado pro SM-A015M) e fragmento
+`a01q-510-degrau1.fragment`. Patch completo em
+`degrau1/0001-degrau1-cola-sdm439.patch`; relatório em
+`degrau1/RELATORIO-DEGRAU1.md`.
+
+Build `Image + samsung-a01q.dtb` EXIT=0 (interrompido 1x por restart
+da VM, retomado incremental; erro real corrigido:
+`of_device_get_match_data` sem `<linux/of_device.h>` no GCC).
+Image 27.556.352 B sha256
+`c353b3fe36edb7669eac94db80f8446a02b54be528b1ed4256d8bf2f1157efbb`;
+DTB novo 7.632 B sha256
+`87c01e575e7c38027e0ee336c1b79b116dc7b85daba3cc269d46acc79d104a0f`;
+boot.img degrau1 67.108.864 B sha256
+`87dce16b71a913c590901d64ff4d10dde4ce5371a79c12ab6fb93f65aae92f91`
+(header v2, ramdisk/cmdline do v14, DTB novo, AVB recalculado).
+**Não testado, esperado ainda não bootar até init** (periféricos
+disabled no DTS). Flash proibido sem backup TWRP novo fora do SD
+formatado, bateria >50% e ordem explícita da Lizi. Degrau 2:
+ramoops/leitor, eMMC+regulators, USB adb, SPMI/charging.
