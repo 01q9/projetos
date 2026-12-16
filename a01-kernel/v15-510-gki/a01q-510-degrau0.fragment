@@ -1,0 +1,119 @@
+# Fragmento final do degrau 0 — kernel 5.10 monolítico pro A01 (a01q/SDM439)
+# Base: arch/arm64/configs/gki_defconfig da árvore common-android13-5.10
+# (android13-5.10-lts, 5.10.276). Auditado em 2026-12-15, NÃO compilado ainda.
+# Objetivo: compilar uma Image genérica enxuta na VM (4 vCPU, 7.8 GiB RAM,
+# ~1 GiB livre no momento da auditoria) sem estourar RAM nem exigir
+# ferramenta que a VM não tem (pahole, libelf-dev, cpio — todos ausentes).
+#
+# Uso previsto (quando flex/bison/bc existirem na VM; hoje os três faltam):
+#   scripts/kconfig/merge_config.sh -O out \
+#     arch/arm64/configs/gki_defconfig a01q-510-degrau0.fragment
+#   make O=out ARCH=arm64 LLVM=1 olddefconfig
+# Compilador primário: clang 14.0.6 (LLVM=1, ld.lld + llvm-* do mesmo bin).
+# Fallback: GCC cross 10.3 aarch64-none-linux-gnu (sem LLVM=1).
+#
+# Nota de merge: símbolo que cai por dependência NÃO ganha linha própria
+# aqui, senão o merge_config.sh reclama "Value requested ... not in final
+# .config". Os comentários abaixo dizem o que cai junto de cada linha.
+
+# --- LTO/CFI: o maior risco de RAM do gki_defconfig ---
+# gki_defconfig:101-102 liga LTO_CLANG_FULL + CFI_CLANG. Full LTO faz o
+# link virar compilação do kernel inteiro de uma vez (bitcode -> ELF) e
+# estoura a RAM da VM; CFI depende de LTO (arch/Kconfig:717) e ainda
+# quebraria código portado do 4.9/mainline nos degraus seguintes.
+# LTO_NONE é membro da choice de LTO (arch/Kconfig:678): escolhê-lo
+# desliga FULL e THIN de uma vez. CFI_CLANG cai junto, sem linha própria.
+# (LTO_CLANG sozinho é bool sem prompt, selecionado por FULL/THIN em
+# arch/Kconfig:634/687 — não é setável direto no fragmento.)
+CONFIG_LTO_NONE=y
+
+# Shadow Call Stack (gki_defconfig:100): só existe com clang
+# (arch/Kconfig:610, depends on CC_IS_CLANG). Desligar mantém a config
+# idêntica entre o build clang e o fallback GCC e tira instrumentação
+# de toda função. No build GCC esta linha gera um aviso inofensivo do
+# merge_config.sh (símbolo invisível sem clang), só isso.
+# CONFIG_SHADOW_CALL_STACK is not set
+
+# --- Debug info / BTF: exige pahole + libelf-dev, que a VM não tem ---
+# gki_defconfig:686-688 liga DEBUG_INFO + DWARF4 + DEBUG_INFO_BTF.
+# BTF espera o pahole pra converter DWARF (lib/Kconfig.debug:268) e o
+# link chama pahole -J (scripts/link-vmlinux.sh:223-237); sem pahole o
+# build morre no link. BTF também puxa resolve_btfids, que precisa de
+# libelf-dev (Makefile:1203-1211,1389) — a VM só tem a libelf runtime,
+# sem header. Desligar DEBUG_INFO derruba DWARF4 e BTF juntos (ficam
+# dentro do "if DEBUG_INFO", lib/Kconfig.debug:215), sem linha própria.
+# De quebra, some o -g de todo objeto: menos disco, menos RAM no link.
+# CONFIG_DEBUG_INFO is not set
+
+# --- Sanitizers e debug de memória: instrumentação cara, zero uso aqui ---
+# gki_defconfig:693-704 liga UBSAN (+TRAP+LOCAL_BOUNDS), KASAN
+# (+HW_TAGS), KFENCE, PAGE_OWNER e PAGE_PINNER. Tudo isso instrumenta
+# o kernel inteiro (compile mais lento, Image maior) pra caçar bug em
+# runtime — inútil num degrau que só quer provar que compila, e o
+# KASAN/UBSAN ainda brigaria com código portado depois. Desligar o pai
+# derruba os filhos (choice do KASAN, TRAP/LOCAL_BOUNDS do UBSAN).
+# CONFIG_KASAN is not set
+# CONFIG_UBSAN is not set
+# CONFIG_KFENCE is not set
+# CONFIG_PAGE_OWNER is not set
+# CONFIG_PAGE_PINNER is not set
+
+# --- IKHEADERS: exige cpio, que a VM não tem ---
+# gki_defconfig:15 liga IKHEADERS, que gera kheaders.tar.xz chamando
+# cpio (kernel/gen_kheaders.sh:71,79). Sem cpio na VM, o build quebra
+# no meio. Ninguém precisa de header dentro do kernel no degrau 0.
+# CONFIG_IKHEADERS is not set
+
+# --- Assinatura de módulo: monolítico não precisa ---
+# gki_defconfig:107-108 liga MODULE_SIG + MODULE_SIG_PROTECT (proteção
+# de símbolo GKI, init/Kconfig:2254 — KMI é irrelevante no monolítico).
+# MODULE_SIG puxa os hostprogs sign-file/extract-cert contra libcrypto
+# (scripts/Makefile:14-24) e geração de chave via openssl
+# (certs/Makefile:50-76). O openssl e os headers existem na VM, então
+# não é bloqueio — é só peso e superfície de falha sem benefício.
+# Desligar MODULE_SIG derruba PROTECT, MODULE_SIG_ALL e o FORCE junto.
+# CONFIG_MODULE_SIG is not set
+
+# Trim de símbolos exportados: já vem desligado (não está no
+# gki_defconfig e não tem default y, init/Kconfig:2385). Linha explícita
+# pra ninguém ligar depois achando que ajuda: no monolítico, símbolo
+# exportado a mais não custa nada e trim só atrapalharia módulo futuro.
+# CONFIG_TRIM_UNUSED_KSYMS is not set
+
+# WERROR tem default y (init/Kconfig:155) mesmo fora do gki_defconfig:
+# qualquer warning vira erro. Com o clang pinado da família certa isso
+# passa, mas no fallback GCC 10.3 (compilador que a ACK não testa) um
+# warning bobo mataria o degrau 0. Desligar não esconde erro de verdade
+# (implicit-function-declaration etc. continuam -Werror no Makefile:520).
+# CONFIG_WERROR is not set
+
+# --- O que o userspace LineageOS espera: manter ligado ---
+# Já estão =y no gki_defconfig (PSI:8, CGROUP_BPF:26, BPF_SYSCALL:38,
+# ANDROID_BINDERFS:574); reafirmar aqui protege contra alguém trocar a
+# base depois. eBPF/binderfs/PSI são justamente o que o 5.10 entrega
+# de graça pro Android 15/16 e o 4.9 não tinha.
+CONFIG_BPF_SYSCALL=y
+CONFIG_CGROUP_BPF=y
+CONFIG_PSI=y
+CONFIG_ANDROID_BINDERFS=y
+
+# --- Fora do degrau 0, só registro (não ligar agora) ---
+# ION existe na árvore (menuconfig em drivers/staging/android/ion/
+# Kconfig:2) mas vem desligado no gki_defconfig. Blob velho abre
+# /dev/ion; reativar/portar é decisão do degrau Android, não daqui.
+# CONFIG_ION=y
+#
+# SoC SDM439: conferido por grep nos Kconfig em 2026-12-15 — NÃO existe
+# suporte msm8917/msm8937/sdm439 nesta árvore (zero ocorrências; o clk
+# qcom mais perto é gcc-msm8916.c e o pinctrl é pinctrl-msm8916.c).
+# Dos símbolos que o fragmento original imaginava pra cola futura:
+#   existem hoje: ARCH_QCOM (já =y no gki_defconfig:52),
+#     COMMON_CLK_QCOM (drivers/clk/qcom/Kconfig:13, mas sem o gcc do
+#     8917), MMC_SDHCI_MSM (drivers/mmc/host/Kconfig:542),
+#     PHY_QCOM_USB_HS (drivers/phy/qualcomm/Kconfig:62),
+#     DRM_MSM (drivers/gpu/drm/msm/Kconfig:3),
+#     WCN36XX (drivers/net/wireless/ath/wcn36xx/Kconfig:2);
+#   NÃO existem: PINCTRL_MSM8917 (só PINCTRL_MSM genérico,
+#     drivers/pinctrl/qcom/Kconfig:4) e USB_CI_HDRC (o nome aqui é
+#     USB_CHIPIDEA_MSM, drivers/usb/chipidea/Kconfig:42).
+# Quando a cola da msm89x7-mainline entrar, os símbolos nascem com ela.
