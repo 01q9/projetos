@@ -1,0 +1,380 @@
+# Fragmento do degrau 1 integrado — kernel 5.10 monolítico pro A01 (a01q/SDM439)
+# Base: arch/arm64/configs/gki_defconfig da ACK common-android13-5.10
+# (android13-5.10-lts, 5.10.276) + a01q-510-degrau0.fragment (reproduzido
+# na íntegra na primeira metade) + cola do SoC built-in (segunda metade).
+# Escrito em 2026-12-15 a partir de PLANO-510.md, DEGRAU1-GCC-RPMCC.md,
+# DEGRAU1-PINCTRL-REGULATOR.md e DEGRAU1-WATCHDOG.md, com cada símbolo
+# conferido nos Kconfig da árvore local. NÃO aplicado, NÃO compilado,
+# nada flashado. Detalhe símbolo a símbolo: RELATORIO.md nesta pasta.
+#
+# Uso previsto (só depois que o port da cola entrar na árvore):
+#   scripts/kconfig/merge_config.sh -O out \
+#     arch/arm64/configs/gki_defconfig a01q-510-degrau1.fragment
+#   make O=out ARCH=arm64 LLVM=1 olddefconfig
+# (Este fragmento já inclui o degrau 0; não somar os dois.)
+#
+# AVISO DE MERGE — dois símbolos abaixo ainda NÃO existem na ACK 5.10 e
+# nascem com o port: MSM_GCC_8917 e PINCTRL_MSM8917. Rodar o merge antes
+# do port gera aviso do merge_config.sh ("Value requested ... not in
+# final .config") e os dois caem — esperado, não é erro do fragmento.
+# Todos os outros símbolos ativos já existem na árvore (conferido).
+#
+# Regra herdada do degrau 0: símbolo sem prompt, ligado via select de
+# outro, NÃO ganha linha ativa aqui (senão o merge reclama quando a
+# dependência não fecha). Eles aparecem só em comentário, dizendo quem
+# os seleciona: QCOM_GDSC, QCOM_RPMCC, PINCTRL_MSM, PM_GENERIC_DOMAINS
+# (+_OF), REGMAP_SPMI, INTERCONNECT_QCOM_SMD_RPM.
+#
+# Tudo =y, nada =m: monolítico sem KMI, e a cola (GCC/RPMCC/pinctrl/
+# watchdog) precisa estar viva antes do sdhci montar /data e antes da
+# janela de ~13 s do bite do watchdog do ABL.
+
+# =====================================================================
+# PARTE 1 — degrau 0 (verbatim de a01q-510-degrau0.fragment)
+# =====================================================================
+
+# --- LTO/CFI: o maior risco de RAM do gki_defconfig ---
+# gki_defconfig:101-102 liga LTO_CLANG_FULL + CFI_CLANG. Full LTO faz o
+# link virar compilação do kernel inteiro de uma vez (bitcode -> ELF) e
+# estoura a RAM da VM; CFI depende de LTO (arch/Kconfig:717) e ainda
+# quebraria código portado do 4.9/mainline nos degraus seguintes.
+# LTO_NONE é membro da choice de LTO (arch/Kconfig:678): escolhê-lo
+# desliga FULL e THIN de uma vez. CFI_CLANG cai junto, sem linha própria.
+# (LTO_CLANG sozinho é bool sem prompt, selecionado por FULL/THIN em
+# arch/Kconfig:634/687 — não é setável direto no fragmento.)
+CONFIG_LTO_NONE=y
+
+# Shadow Call Stack (gki_defconfig:100): só existe com clang
+# (arch/Kconfig:610, depends on CC_IS_CLANG). Desligar mantém a config
+# idêntica entre o build clang e o fallback GCC e tira instrumentação
+# de toda função. No build GCC esta linha gera um aviso inofensivo do
+# merge_config.sh (símbolo invisível sem clang), só isso.
+# CONFIG_SHADOW_CALL_STACK is not set
+
+# --- Debug info / BTF: exige pahole + libelf-dev, que a VM não tem ---
+# gki_defconfig:686-688 liga DEBUG_INFO + DWARF4 + DEBUG_INFO_BTF.
+# BTF espera o pahole pra converter DWARF (lib/Kconfig.debug:268) e o
+# link chama pahole -J (scripts/link-vmlinux.sh:223-237); sem pahole o
+# build morre no link. BTF também puxa resolve_btfids, que precisa de
+# libelf-dev (Makefile:1203-1211,1389) — a VM só tem a libelf runtime,
+# sem header. Desligar DEBUG_INFO derruba DWARF4 e BTF juntos (ficam
+# dentro do "if DEBUG_INFO", lib/Kconfig.debug:215), sem linha própria.
+# De quebra, some o -g de todo objeto: menos disco, menos RAM no link.
+# CONFIG_DEBUG_INFO is not set
+
+# --- Sanitizers e debug de memória: instrumentação cara, zero uso aqui ---
+# gki_defconfig:693-704 liga UBSAN (+TRAP+LOCAL_BOUNDS), KASAN
+# (+HW_TAGS), KFENCE, PAGE_OWNER e PAGE_PINNER. Tudo isso instrumenta
+# o kernel inteiro (compile mais lento, Image maior) pra caçar bug em
+# runtime — inútil num degrau que só quer provar que compila, e o
+# KASAN/UBSAN ainda brigaria com código portado depois. Desligar o pai
+# derruba os filhos (choice do KASAN, TRAP/LOCAL_BOUNDS do UBSAN).
+# CONFIG_KASAN is not set
+# CONFIG_UBSAN is not set
+# CONFIG_KFENCE is not set
+# CONFIG_PAGE_OWNER is not set
+# CONFIG_PAGE_PINNER is not set
+
+# --- IKHEADERS: exige cpio, que a VM não tem ---
+# gki_defconfig:15 liga IKHEADERS, que gera kheaders.tar.xz chamando
+# cpio (kernel/gen_kheaders.sh:71,79). Sem cpio na VM, o build quebra
+# no meio. Ninguém precisa de header dentro do kernel no degrau 0.
+# CONFIG_IKHEADERS is not set
+
+# --- Assinatura de módulo: monolítico não precisa ---
+# gki_defconfig:107-108 liga MODULE_SIG + MODULE_SIG_PROTECT (proteção
+# de símbolo GKI, init/Kconfig:2254 — KMI é irrelevante no monolítico).
+# MODULE_SIG puxa os hostprogs sign-file/extract-cert contra libcrypto
+# (scripts/Makefile:14-24) e geração de chave via openssl
+# (certs/Makefile:50-76). O openssl e os headers existem na VM, então
+# não é bloqueio — é só peso e superfície de falha sem benefício.
+# Desligar MODULE_SIG derruba PROTECT, MODULE_SIG_ALL e o FORCE junto.
+# CONFIG_MODULE_SIG is not set
+
+# Trim de símbolos exportados: já vem desligado (não está no
+# gki_defconfig e não tem default y, init/Kconfig:2385). Linha explícita
+# pra ninguém ligar depois achando que ajuda: no monolítico, símbolo
+# exportado a mais não custa nada e trim só atrapalharia módulo futuro.
+# CONFIG_TRIM_UNUSED_KSYMS is not set
+
+# WERROR tem default y (init/Kconfig:155) mesmo fora do gki_defconfig:
+# qualquer warning vira erro. Com o clang pinado da família certa isso
+# passa, mas no fallback GCC 10.3 (compilador que a ACK não testa) um
+# warning bobo mataria o degrau 0. Desligar não esconde erro de verdade
+# (implicit-function-declaration etc. continuam -Werror no Makefile:520).
+# CONFIG_WERROR is not set
+
+# --- O que o userspace LineageOS espera: manter ligado ---
+# Já estão =y no gki_defconfig (PSI:8, CGROUP_BPF:26, BPF_SYSCALL:38,
+# ANDROID_BINDERFS:574); reafirmar aqui protege contra alguém trocar a
+# base depois. eBPF/binderfs/PSI são justamente o que o 5.10 entrega
+# de graça pro Android 15/16 e o 4.9 não tinha.
+CONFIG_BPF_SYSCALL=y
+CONFIG_CGROUP_BPF=y
+CONFIG_PSI=y
+CONFIG_ANDROID_BINDERFS=y
+
+# =====================================================================
+# PARTE 2 — cola do SoC SDM439 built-in (degrau 1)
+# =====================================================================
+
+# --- Plataforma e infraestrutura que a cola cobra ---
+# ARCH_QCOM já é =y no gki_defconfig:52, mas o out/.config do degrau 0
+# saiu com ele DESLIGADO (e todos os ARCH_* desligados) — por isso a
+# linha explícita aqui: sem ARCH_QCOM, quase toda a cola abaixo fica
+# invisível e cai no merge sem fazer barulho. ARCH_QCOM seleciona
+# GPIOLIB e PINCTRL (arch/arm64/Kconfig.platforms:197-200); as duas
+# linhas seguintes são reafirmação, no mesmo espírito do degrau 0.
+CONFIG_ARCH_QCOM=y
+CONFIG_GPIOLIB=y
+CONFIG_PINCTRL=y
+# PM: QCOM_RPMPD depende de PM e QCOM_GDSC só seleciona
+# PM_GENERIC_DOMAINS "if PM" (drivers/clk/qcom/Kconfig:6-8).
+# PM_GENERIC_DOMAINS e PM_GENERIC_DOMAINS_OF são bool/def_bool sem
+# prompt (kernel/power/Kconfig:289-319): vêm por select/def_bool,
+# sem linha ativa.
+CONFIG_PM=y
+# RESET_CONTROLLER tem prompt (drivers/reset/Kconfig:5) e também é
+# selecionado por COMMON_CLK_QCOM; explícito porque os resets do GCC
+# são metade do trabalho dele (reset-controller no mesmo nó).
+CONFIG_RESET_CONTROLLER=y
+
+# --- Clocks: GCC (novo) + RPMCC (existe, falta a tabela do SoC) ---
+# COMMON_CLK_QCOM existe (drivers/clk/qcom/Kconfig:13, menuconfig,
+# depends ARCH_QCOM||COMPILE_TEST, select REGMAP_MMIO+RESET_CONTROLLER).
+# É a porteira: os drivers de clock qcom moram dentro do "if
+# COMMON_CLK_QCOM" (linha 20), inclusive o RPMCC e o futuro GCC.
+CONFIG_COMMON_CLK_QCOM=y
+# NOVO — nasce com o port: gcc-msm8917.c estendido cobre
+# 8917/8937/8940/QM215/SDM439 num arquivo só (não existe gcc-sdm439.c);
+# Kconfig a criar em drivers/clk/qcom/Kconfig no molde upstream:
+# tristate, depends on ARM64||COMPILE_TEST, select QCOM_GDSC.
+# QCOM_GDSC (bool sem prompt, Kconfig:6) vem por esse select.
+CONFIG_MSM_GCC_8917=y
+# RPMCC: o driver clk-smd-rpm.c já existe; faltam as tabelas
+# 8917/8937/8940 e o compatible que o SDM439 usa (pergunta aberta nº 1
+# do DEGRAU1-GCC-RPMCC.md — não há qcom,rpmcc-sdm439 no binding).
+# QCOM_CLK_SMD_RPM existe (Kconfig:62, depends QCOM_SMD_RPM, select
+# QCOM_RPMCC — bool sem prompt, Kconfig:10, sem linha ativa).
+CONFIG_QCOM_CLK_SMD_RPM=y
+# CPU clocks fora daqui de propósito: QCOM_A53PLL e
+# QCOM_CLK_APCS_MSM8916 existem (Kconfig:23/31), mas como 8937/439
+# modelam cluster/cpufreq é frente separada e não verificada; ligar o
+# driver do 8916 sem nó DT é código morto e com nó errado é risco.
+# CONFIG_QCOM_A53PLL=y
+# CONFIG_QCOM_CLK_APCS_MSM8916=y
+
+# --- Transporte SMD/RPM: sem isto, RPMCC/RPMPD/regulators não probam ---
+# Cadeia: HWSPINLOCK (já =y no gki) -> QCOM_SMEM -> RPMSG_QCOM_SMD
+# (select RPMSG) -> QCOM_SMD_RPM (depends RPMSG). Todos os símbolos
+# existem: drivers/soc/qcom/Kconfig:141/150, drivers/rpmsg/Kconfig:51
+# (depends MAILBOX, já =y no gki, e QCOM_SMEM).
+CONFIG_HWSPINLOCK_QCOM=y
+CONFIG_QCOM_SMEM=y
+CONFIG_RPMSG_QCOM_SMD=y
+# O driver smd-rpm.c existe; falta só o compatible do nó pai
+# (qcom,rpm-msm8937/-msm8953/sdm439 — nenhum existe hoje), 1 linha no
+# of_device_id junto do port. Sem ele o nó RPM não proba.
+CONFIG_QCOM_SMD_RPM=y
+
+# --- RPMPD: VDDCX/VDDMX como genpd (driver existe, falta o desc) ---
+# QCOM_RPMPD existe (drivers/soc/qcom/Kconfig:131, depends PM +
+# QCOM_SMD_RPM). O desc a portar é o estilo MSM8953/PM8953 (o PMIC do
+# A01), NÃO o 8917/PM8937 (SMPA2/LDOA3 — rails errados). Ligar o driver
+# sem consumidores de power-domain no primeiro boot: ninguém vota
+# nível de tensão até os IDs serem validados no DTB stock.
+CONFIG_QCOM_RPMPD=y
+
+# --- Regulators: PM8953 via RPM-SMD já existe; SPMI espera tabela ---
+# REGULATOR já é =y no gki. REGULATOR_QCOM_SMD_RPM existe
+# (drivers/regulator/Kconfig:863, depends QCOM_SMD_RPM) e a tabela
+# rpm_pm8953_regulators[] (s1-s7 + l1-l23) já está na árvore: zero
+# backport, só falta o nó RPM existir (acima). Não trazer a tabela
+# PM8937: é o PMIC dos boards 8917/8937, não o do A01.
+CONFIG_REGULATOR_QCOM_SMD_RPM=y
+# REGULATOR_QCOM_SPMI existe (Kconfig:875) mas NÃO tem tabela PM8953
+# (só pm8916/pm8941/pm8950/pm8994/pm660l): ligar agora não dá regulador
+# nenhum. Descomentar junto da tabela PM8953 (APC S5/S6), quando
+# cpufreq/CPR entrar. REGULATOR_QCOM_RPM (SSBI, PMIC velho) nunca.
+# CONFIG_REGULATOR_QCOM_SPMI=y
+
+# --- Interconnect: porteira aberta, plataforma a decidir ---
+# INTERCONNECT já é =y no gki. INTERCONNECT_QCOM existe
+# (drivers/interconnect/qcom/Kconfig:2, bool, depends ARCH_QCOM).
+CONFIG_INTERCONNECT_QCOM=y
+# INTERCONNECT_QCOM_SMD_RPM é tristate SEM prompt (Kconfig:95),
+# selecionado pelo driver de plataforma — que pro 8937/439 não existe
+# (só MSM8916/MSM8974/QCS404). Não ligar o do 8916 (tabela de NoC
+# errada). Decisão aberta do DEGRAU1-GCC-RPMCC.md §4.3: caminho A
+# (criar INTERCONNECT_QCOM_MSM8937 no modelo 5.10 de bus clocks, que
+# seleciona o SMD_RPM) ou caminho C (sem interconnect no bring-up,
+# voto fixo no RPMCC). Até decidir, nenhuma linha ativa aqui.
+# CONFIG_INTERCONNECT_QCOM_MSM8937=y
+
+# --- Pinctrl: TLMM (novo) + GPIO/MPP do PMIC via SPMI (existe) ---
+# NOVO — nasce com o port: pinctrl-msm8917.c (TLMM do 8917/8937; a
+# hipótese SDM439 = mesma tabela é NÃO VERIFICADA, conferir pino a
+# pino contra o DTB stock). Kconfig a criar em
+# drivers/pinctrl/qcom/Kconfig no molde do PINCTRL_MSM8916 (linha 116:
+# tristate, depends GPIOLIB&&OF, select PINCTRL_MSM).
+# PINCTRL_MSM (tristate sem prompt, Kconfig:4) vem por esse select.
+CONFIG_PINCTRL_MSM8917=y
+# GPIO/MPP do PMIC: PINCTRL_QCOM_SPMI_PMIC existe (Kconfig:182,
+# depends GPIOLIB&&OF&&SPMI, select REGMAP_SPMI — tristate sem prompt,
+# sem linha ativa) e compila pinctrl-spmi-gpio.o + pinctrl-spmi-mpp.o.
+# Ressalva: as tabelas locais conhecem pm8916/pm8937, NÃO pm8953 —
+# o driver entra, mas só proba quando a entrada PM8953 for portada
+# (contagem de GPIO/MPP sai do DTB stock).
+CONFIG_PINCTRL_QCOM_SPMI_PMIC=y
+
+# --- SPMI/PMIC: o árbitro que o gki desliga de propósito ---
+# SPMI já é =y no gki, mas SPMI_MSM_PMIC_ARB vem explicitamente
+# desligado nele ("is not set"), apesar do default ARCH_QCOM
+# (drivers/spmi/Kconfig:14) — sem esta linha, PM8953/PMI632 não
+# existem pro kernel. MFD_SPMI_PMIC existe (drivers/mfd/Kconfig:1068,
+# depends ARCH_QCOM+OF+SPMI, select REGMAP_SPMI) e é o pai dos nós
+# do PMIC (pon, rtc, regulators SPMI). POWER_RESET_QCOM_PON existe
+# (drivers/power/reset/Kconfig:119, depends MFD_SPMI_PMIC) e cobre o
+# restart via PMIC. Periféricos do PMIC (pwrkey, RTC, ADC, SDAM)
+# ficam no fragmento da frente SPMI, fora da cola mínima.
+CONFIG_SPMI_MSM_PMIC_ARB=y
+CONFIG_MFD_SPMI_PMIC=y
+CONFIG_POWER_RESET_QCOM_PON=y
+
+# --- TSENS: símbolo existe, falta o data_8937 ---
+# QCOM_TSENS existe (drivers/thermal/qcom/Kconfig:2, depends
+# QCOM_QFPROM + ARCH_QCOM||COMPILE_TEST); o port soma o data_8937
+# (bloco v1.4, diff pequeno upstream). Nº de sensores/slopes do
+# SDM439 NÃO VERIFICADO — não declarar o nó como qcom,tsens-v1
+# genérico como estado final (temperatura mentirosa).
+# QCOM_QFPROM existe (drivers/nvmem/Kconfig:110) e também serve a
+# calibração. THERMAL já é =y no gki.
+CONFIG_QCOM_QFPROM=y
+CONFIG_QCOM_TSENS=y
+# Alarme térmico do PMIC via SPMI: existe (Kconfig:13, depends
+# OF+SPMI+IIO; IIO já é =y no gki), select REGMAP_SPMI.
+CONFIG_QCOM_SPMI_TEMP_ALARM=y
+
+# --- Watchdog: pet cedo ou bite em ~13 s (estratégia B) ---
+# WATCHDOG e WATCHDOG_CORE já são =y no gki. QCOM_WDT existe
+# (drivers/watchdog/Kconfig:824, depends ARCH_QCOM||COMPILE_TEST,
+# select WATCHDOG_CORE); o layout do A01 é o KPSS
+# (compatible qcom,kpss-wdt, reg 0x0b017000), sem compatible novo.
+# ATENÇÃO: config + DTS sozinhos NÃO petam — o qcom-wdt da ACK não
+# seta WDOG_HW_RUNNING no probe; o patch mínimo do probe
+# (DEGRAU1-WATCHDOG.md, forma B.1) é pré-requisito, não opcional.
+CONFIG_QCOM_WDT=y
+# Com o patch, o core peta sozinho até userspace abrir /dev/watchdog.
+# Default já é y (Kconfig:50); explícito pra ninguém desligar.
+CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y
+# 0 = infinito: kernel peta pra sempre se o init nunca abrir o device
+# (desejado no bring-up; mascara hang de init de propósito). Apertar
+# depois via cmdline watchdog.open_timeout=60. Default já é 0
+# (Kconfig:61); explícito pelo mesmo motivo.
+CONFIG_WATCHDOG_OPEN_TIMEOUT=0
+# NOWAYOUT desligado: não starta, não peta, não salva do bite; só
+# impede desligar o WDT depois de aberto e atrapalha depurar.
+# CONFIG_WATCHDOG_NOWAYOUT is not set
+# QCOM_SCM fica fora por enquanto (gki o desliga; decisão do degrau
+# Android/restart). Se um dia ligar, QCOM_SCM_DOWNLOAD_MODE_DEFAULT
+# continua desligado: panic cai no fastboot conhecido do ABL, não EDL.
+# CONFIG_QCOM_SCM=y
+
+# --- Consumidores do degrau 2, antecipados (símbolos já existem) ---
+# Não são cola, mas são o marco seguinte (eMMC + USB pra adb) e sem
+# nó DT/clocks do GCC não probam — ligar agora só prova que compilam
+# junto da cola. MMC/MMC_SDHCI/MMC_SDHCI_PLTFM já são =y no gki.
+# MMC_SDHCI_MSM existe (drivers/mmc/host/Kconfig:542, depends
+# ARCH_QCOM||COMPILE_TEST + MMC_SDHCI_PLTFM).
+CONFIG_MMC_SDHCI_MSM=y
+# USB ChipIdea: o nome nesta árvore é USB_CHIPIDEA_MSM (não
+# USB_CI_HDRC), drivers/usb/chipidea/Kconfig:42, default USB_CHIPIDEA.
+# USB_CHIPIDEA (Kconfig:3) depende de USB_EHCI_HCD+USB_GADGET (ambos
+# =y no gki) e seleciona EXTCON+USB_ULPI_BUS+RESET_CONTROLLER.
+# PHY_QCOM_USB_HS existe (drivers/phy/qualcomm/Kconfig:62, depends
+# USB_ULPI_BUS). Se o merge derrubar algum por dependência, é aqui
+# que se olha primeiro (EXTCON=m impediria PHY built-in).
+CONFIG_USB_CHIPIDEA=y
+CONFIG_USB_CHIPIDEA_MSM=y
+# PHY_QCOM_USB_HS (ULPI 8916) fora no degrau 2: femto 28nm
+
+# --- Fora do degrau 1, só registro (não ligar agora) ---
+# ION existe (drivers/staging/android/ion/Kconfig:2) mas reativar é
+# decisão do degrau Android (blob velho abre /dev/ion).
+# CONFIG_ION=y
+# DRM_MSM/WCN36XX existem mas são degraus 3/4 (tela/WiFi), com
+# fragmentos próprios; GPU/display sem GDSC/RPMCC validados é cedo.
+# CONFIG_WCN36XX=y
+# KernelSU built-in só com kernel bootando (degrau 6 do plano).
+# CONFIG_KSU=y
+
+# --- acréscimos da integração (frentes uart/emmc) ---
+CONFIG_SERIAL_MSM=y
+CONFIG_SERIAL_MSM_CONSOLE=y
+CONFIG_MMC=y
+CONFIG_MMC_BLOCK=y
+CONFIG_MMC_SDHCI=y
+CONFIG_MMC_SDHCI_PLTFM=y
+
+# =====================================================================
+# PARTE 3 — degrau 2: boot minimo enxergavel
+# =====================================================================
+# USB gadget/adb: bool sem default, sem eles probe morre "no supported roles"
+CONFIG_USB_CHIPIDEA_UDC=y
+CONFIG_USB_CHIPIDEA_HOST=y
+# PHY femto 28nm (nao ULPI 8916)
+CONFIG_PHY_QCOM_USB_HS_28NM=y
+# CONFIG_PHY_QCOM_USB_HS is not set
+# SPMI filhos
+CONFIG_INPUT_PM8941_PWRKEY=y
+CONFIG_RTC_DRV_PM8XXX=y
+CONFIG_QCOM_SPMI_VADC=y
+CONFIG_QCOM_SPMI_ADC5=y
+CONFIG_NVMEM_SPMI_SDAM=y
+# reboot/poweroff pshold
+CONFIG_POWER_RESET_MSM=y
+# pstore/ramoops (ja =y da gki, reafirmar)
+CONFIG_PSTORE=y
+CONFIG_PSTORE_CONSOLE=y
+CONFIG_PSTORE_PMSG=y
+CONFIG_PSTORE_RAM=y
+CONFIG_LOG_BUF_SHIFT=19
+# PANIC_TIMEOUT=-1 reinicia imediato e sobrescreve ramoops
+CONFIG_PANIC_TIMEOUT=0
+# GENI nao existe no SDM439
+# CONFIG_SERIAL_MSM_GENI_EARLY_CONSOLE is not set
+# IOMMU fora do degrau 2 (eMMC/USB sem iommus no stock)
+# CONFIG_QCOM_IOMMU is not set
+# CONFIG_ARM_SMMU is not set
+
+# Parte 4 - degrau 3 display (simplefb fbcon + KMS staging disabled)
+CONFIG_VT=y
+CONFIG_VT_CONSOLE=y
+CONFIG_FB=y
+CONFIG_FB_SIMPLE=y
+CONFIG_FRAMEBUFFER_CONSOLE=y
+CONFIG_LOGO=y
+CONFIG_LOGO_LINUX_CLUT224=y
+CONFIG_FONT_8x16=y
+CONFIG_FONT_TER16x32=y
+CONFIG_DRM=y
+CONFIG_DRM_FBDEV_EMULATION=y
+CONFIG_DRM_MSM=y
+# CONFIG_DRM_MSM_DSI_28NM_PHY is not set
+# CONFIG_DRM_MSM_DSI_28NM_8960_PHY is not set
+# CONFIG_DRM_MSM_DSI_20NM_PHY is not set
+# CONFIG_DRM_MSM_DSI_14NM_PHY is not set
+# CONFIG_DRM_MSM_DSI_10NM_PHY is not set
+# CONFIG_DRM_MSM_DSI_7NM_PHY is not set
+# CONFIG_DRM_MSM_DP is not set
+# CONFIG_DRM_MSM_HDMI_HDCP is not set
+CONFIG_QCOM_IOMMU=y
+CONFIG_BACKLIGHT_CLASS_DEVICE=y
+CONFIG_BACKLIGHT_PWM=y
+CONFIG_LEDS_CLASS=y
+CONFIG_NEW_LEDS=y
+CONFIG_I2C=y
+CONFIG_I2C_QUP=y
+CONFIG_INPUT_TOUCHSCREEN=y
+CONFIG_TOUCHSCREEN_GOODIX=y
+CONFIG_TOUCHSCREEN_EDT_FT5X06=y
