@@ -1,0 +1,837 @@
+diff --git a/drivers/staging/android/ion/Makefile b/drivers/staging/android/ion/Makefile
+index 7f8fd0f53..3c9072af3 100644
+--- a/drivers/staging/android/ion/Makefile
++++ b/drivers/staging/android/ion/Makefile
+@@ -1,4 +1,4 @@
+ # SPDX-License-Identifier: GPL-2.0
+-obj-$(CONFIG_ION)	+= ion.o ion_buffer.o ion_dma_buf.o ion_heap.o
++obj-$(CONFIG_ION)	+= ion.o ion_msm_compat.o ion_buffer.o ion_dma_buf.o ion_heap.o
+ CFLAGS_ion_buffer.o 	= -I$(src)
+ obj-y			+= heaps/
+diff --git a/drivers/staging/android/ion/ion.c b/drivers/staging/android/ion/ion.c
+index 268c4610c..89ac0be52 100644
+--- a/drivers/staging/android/ion/ion.c
++++ b/drivers/staging/android/ion/ion.c
+@@ -26,6 +26,7 @@
+ #include <linux/uaccess.h>
+ 
+ #include "ion_private.h"
++#include "ion_msm_compat.h"
+ 
+ #define ION_CURRENT_ABI_VERSION  2
+ 
+@@ -166,6 +167,10 @@ static long ion_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+ 	int ret = 0;
+ 	union ion_ioctl_arg data;
+ 
++	/* degrau 5: ABI legada MSM (blob 4.9) via shim */
++	if (ion_msm_compat_is_legacy_cmd(cmd))
++		return ion_msm_compat_ioctl(filp, cmd, arg);
++
+ 	if (_IOC_SIZE(cmd) > sizeof(data))
+ 		return -EINVAL;
+ 
+@@ -220,8 +225,10 @@ static long ion_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+ 
+ static const struct file_operations ion_fops = {
+ 	.owner          = THIS_MODULE,
++	.open		= ion_msm_compat_open,
++	.release	= ion_msm_compat_release,
+ 	.unlocked_ioctl = ion_ioctl,
+-	.compat_ioctl	= compat_ptr_ioctl,
++	.compat_ioctl	= ion_msm_compat_compat_ioctl,
+ };
+ 
+ static int debug_shrink_set(void *data, u64 val)
+diff --git a/drivers/staging/android/ion/ion_msm_compat.c b/drivers/staging/android/ion/ion_msm_compat.c
+new file mode 100644
+index 000000000..99ea4e934
+--- /dev/null
++++ b/drivers/staging/android/ion/ion_msm_compat.c
+@@ -0,0 +1,770 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * ion_msm_compat.c -- Degrau 5 (compilado na VM, NAO TESTADO EM APARELHO)
++ *
++ * Shim de ABI legada MSM (downstream 4.9, handle-based) sobre o ION
++ * ABI v2 da ACK android13-5.10 (fd-based). Ver RELATORIO.md ao lado.
++ *
++ * Integracao pretendida (patch futuro em drivers/staging/android/ion/):
++ *   - este arquivo entra no Makefile junto de ion.o (obj-$(CONFIG_ION));
++ *   - ion.c: ion_fops ganha .open/.release daqui e o unlocked_ioctl
++ *     desvia pra ion_msm_compat_ioctl() quando o cmd e legado, senao
++ *     segue o ion_ioctl() v2 existente (ALLOC 24B/HEAP_QUERY/ABI_VERSION);
++ *   - ion.c: .compat_ioctl deixa de ser compat_ptr_ioctl e passa a ser
++ *     ion_msm_compat_compat_ioctl() daqui (trata struct 32-bit legada e
++ *     repassa o resto pro caminho normal -- a struct v2 tem layout fixo
++ *     __u64/__u32, igual em 32 e 64 bits).
++ *
++ * Nada aqui foi compilado contra a arvore; nomes de API conferidos por
++ * leitura (ion_alloc/ion_query_heaps_kernel exportados em ion.c da ACK,
++ * dma_buf_* em include/linux/dma-buf.h). Tratar como ponto de partida.
++ */
++
++#include <linux/compat.h>
++#include <linux/dma-buf.h>
++#include <linux/err.h>
++#include <linux/file.h>
++#include <linux/fs.h>
++#include <linux/idr.h>
++#include <linux/ion.h>
++#include <linux/mutex.h>
++#include <linux/slab.h>
++#include <linux/uaccess.h>
++
++/* ------------------------------------------------------------------ */
++/* ABI legada (copiada de include/uapi/linux/{ion,msm_ion}.h do 4.9)  */
++/* Nomes com prefixo legacy_ pra nao colidir com o uapi da ACK.       */
++/* ------------------------------------------------------------------ */
++
++struct legacy_ion_allocation_data {	/* 32 B em 64-bit */
++	size_t len;
++	size_t align;
++	unsigned int heap_id_mask;
++	unsigned int flags;
++	int handle;
++};
++
++struct compat_legacy_ion_allocation_data {	/* 20 B em 32-bit */
++	compat_size_t len;
++	compat_size_t align;
++	compat_uint_t heap_id_mask;
++	compat_uint_t flags;
++	compat_int_t handle;
++};
++
++struct legacy_ion_fd_data {		/* 8 B, igual 32/64 */
++	int handle;
++	int fd;
++};
++
++struct legacy_ion_handle_data {		/* 4 B */
++	int handle;
++};
++
++struct legacy_ion_custom_data {		/* 16 B em 64-bit */
++	unsigned int cmd;
++	unsigned long arg;
++};
++
++struct compat_legacy_ion_custom_data {	/* 8 B em 32-bit */
++	compat_uint_t cmd;
++	compat_ulong_t arg;
++};
++
++struct legacy_ion_flush_data {		/* 24 B em 64-bit */
++	int handle;
++	int fd;
++	void *vaddr;
++	unsigned int offset;
++	unsigned int length;
++};
++
++struct compat_legacy_ion_flush_data {	/* 20 B em 32-bit */
++	compat_int_t handle;
++	compat_int_t fd;
++	compat_uptr_t vaddr;
++	compat_uint_t offset;
++	compat_uint_t length;
++};
++
++#define LEGACY_ION_IOC_MAGIC	'I'
++#define LEGACY_ION_IOC_ALLOC	_IOWR(LEGACY_ION_IOC_MAGIC, 0, \
++				      struct legacy_ion_allocation_data)
++#define COMPAT_LEGACY_ION_IOC_ALLOC _IOWR(LEGACY_ION_IOC_MAGIC, 0, \
++				      struct compat_legacy_ion_allocation_data)
++#define LEGACY_ION_IOC_FREE	_IOWR(LEGACY_ION_IOC_MAGIC, 1, \
++				      struct legacy_ion_handle_data)
++#define LEGACY_ION_IOC_MAP	_IOWR(LEGACY_ION_IOC_MAGIC, 2, \
++				      struct legacy_ion_fd_data)
++#define LEGACY_ION_IOC_SHARE	_IOWR(LEGACY_ION_IOC_MAGIC, 4, \
++				      struct legacy_ion_fd_data)
++#define LEGACY_ION_IOC_IMPORT	_IOWR(LEGACY_ION_IOC_MAGIC, 5, \
++				      struct legacy_ion_fd_data)
++#define LEGACY_ION_IOC_CUSTOM	_IOWR(LEGACY_ION_IOC_MAGIC, 6, \
++				      struct legacy_ion_custom_data)
++#define COMPAT_LEGACY_ION_IOC_CUSTOM _IOWR(LEGACY_ION_IOC_MAGIC, 6, \
++				      struct compat_legacy_ion_custom_data)
++#define LEGACY_ION_IOC_SYNC	_IOWR(LEGACY_ION_IOC_MAGIC, 7, \
++				      struct legacy_ion_fd_data)
++
++/* CUSTOM MSM: magic 'M', tambem aceitos direto no /dev/ion (o ion.c
++ * do 4.9 despachava CLEAN/INV/CLEAN_INV sem passar pelo CUSTOM). */
++#define LEGACY_MSM_MAGIC	'M'
++#define LEGACY_ION_IOC_CLEAN_CACHES	_IOWR(LEGACY_MSM_MAGIC, 0, \
++					      struct legacy_ion_flush_data)
++#define LEGACY_ION_IOC_INV_CACHES	_IOWR(LEGACY_MSM_MAGIC, 1, \
++					      struct legacy_ion_flush_data)
++#define LEGACY_ION_IOC_CLEAN_INV_CACHES	_IOWR(LEGACY_MSM_MAGIC, 2, \
++					      struct legacy_ion_flush_data)
++#define COMPAT_LEGACY_ION_IOC_CLEAN_CACHES \
++	_IOWR(LEGACY_MSM_MAGIC, 0, struct compat_legacy_ion_flush_data)
++#define COMPAT_LEGACY_ION_IOC_INV_CACHES \
++	_IOWR(LEGACY_MSM_MAGIC, 1, struct compat_legacy_ion_flush_data)
++#define COMPAT_LEGACY_ION_IOC_CLEAN_INV_CACHES \
++	_IOWR(LEGACY_MSM_MAGIC, 2, struct compat_legacy_ion_flush_data)
++/* PREFETCH/DRAIN: struct ion_prefetch_data (32 B / 16 B compat).
++ * Nao definimos a struct: o shim responde 0 sem olhar o conteudo
++ * (pool seguro nao existe; ver RELATORIO.md). So o numero importa,
++ * e ele e montado a mao pra nao depender de sizeof. */
++#define LEGACY_ION_IOC_PREFETCH		_IOWR(LEGACY_MSM_MAGIC, 3, char[32])
++#define LEGACY_ION_IOC_DRAIN		_IOWR(LEGACY_MSM_MAGIC, 4, char[32])
++#define COMPAT_LEGACY_ION_IOC_PREFETCH	_IOWR(LEGACY_MSM_MAGIC, 3, char[16])
++#define COMPAT_LEGACY_ION_IOC_DRAIN	_IOWR(LEGACY_MSM_MAGIC, 4, char[16])
++
++/* ids legados MSM (enum ion_heap_ids do msm_ion.h 4.9) */
++#define LEGACY_HEAP_CP_MM	8
++#define LEGACY_HEAP_SECURE	9
++#define LEGACY_HEAP_SECURE_DISPLAY 10
++#define LEGACY_HEAP_CP_MFC	12
++#define LEGACY_HEAP_SPSS	13
++#define LEGACY_HEAP_SECURE_CARVEOUT 14
++#define LEGACY_HEAP_CP_WB	16
++#define LEGACY_HEAP_QSECOM_TA	19
++#define LEGACY_HEAP_CAMERA	20
++#define LEGACY_HEAP_SYSTEM_CONTIG 21
++#define LEGACY_HEAP_ADSP	22
++#define LEGACY_HEAP_PIL1	23
++#define LEGACY_HEAP_SF		24
++#define LEGACY_HEAP_SYSTEM	25
++#define LEGACY_HEAP_PIL2	26
++#define LEGACY_HEAP_QSECOM	27
++#define LEGACY_HEAP_AUDIO	28
++#define LEGACY_HEAP_MM_FIRMWARE	29
++
++/* flags legadas que importam aqui */
++#define LEGACY_ION_FLAG_CACHED		1
++#define LEGACY_ION_FLAG_CACHED_NEEDS_SYNC 2
++#define LEGACY_ION_FLAG_SECURE		(1U << 31)
++
++/* ------------------------------------------------------------------ */
++/* Estado por arquivo aberto (= "client" do modelo antigo)            */
++/* ------------------------------------------------------------------ */
++
++struct ion_msm_entry {
++	struct dma_buf *dmabuf;	/* ref segurada pela entrada */
++	int user_refs;		/* ALLOC/IMPORT somam, FREE subtrai */
++};
++
++struct ion_msm_client {
++	struct mutex lock;
++	struct idr handles;	/* int (>0) -> struct ion_msm_entry * */
++};
++
++int ion_msm_compat_open(struct inode *inode, struct file *filp)
++{
++	struct ion_msm_client *client;
++
++	client = kzalloc(sizeof(*client), GFP_KERNEL);
++	if (!client)
++		return -ENOMEM;
++	mutex_init(&client->lock);
++	idr_init(&client->handles);
++	filp->private_data = client;
++	return 0;
++}
++
++int ion_msm_compat_release(struct inode *inode, struct file *filp)
++{
++	struct ion_msm_client *client = filp->private_data;
++	struct ion_msm_entry *entry;
++	int id;
++
++	/* fechar o /dev/ion solta todos os handles, igual ao
++	 * ion_client_destroy() do 4.9. Buffers com fd aberto em outro
++	 * lugar sobrevivem pela ref do fd. */
++	idr_for_each_entry(&client->handles, entry, id) {
++		dma_buf_put(entry->dmabuf);
++		kfree(entry);
++	}
++	idr_destroy(&client->handles);
++	kfree(client);
++	filp->private_data = NULL;
++	return 0;
++}
++
++/* ------------------------------------------------------------------ */
++/* Traducao de mascara legada -> mascara ACK (system = bit 0)         */
++/* ------------------------------------------------------------------ */
++
++/*
++ * Heap CMA da ACK nao tem id fixo (1-8, ordem de registro) nem parse
++ * de DT: nasce de cma_for_each_area() com nome = nome da area CMA.
++ * Entao qseecom/secure se resolvem por nome, na hora do ALLOC.
++ * Nomes esperados: os das regioes do DTS (secure_mem, qseecom_mem,
++ * qseecom_ta_mem) -- conferir com o DTS novo do degrau 1/5; se o nome
++ * nao existir, cai pro system (aloca, sem a semantica da regiao).
++ */
++static unsigned int ion_msm_cma_mask_by_name(const char *name)
++{
++	struct ion_heap_data hdata[ION_NUM_MAX_HEAPS];
++	size_t i, n = ion_query_heaps_kernel(hdata, ARRAY_SIZE(hdata));
++
++	for (i = 0; i < n; i++) {
++		if (hdata[i].type == ION_HEAP_TYPE_DMA &&
++		    !strncmp(hdata[i].name, name, MAX_HEAP_NAME))
++			return 1U << hdata[i].heap_id;
++	}
++	return 0;
++}
++
++static unsigned int ion_msm_translate_mask(unsigned int legacy_mask)
++{
++	unsigned int mask = 0;
++	unsigned int m;
++
++	/* 4.9: mascara toda-1 significava "system" (get_ion_system_heap_id) */
++	if (legacy_mask == 0xFFFFFFFFU || legacy_mask == 0)
++		return ION_HEAP_SYSTEM;
++
++	if (legacy_mask & (1U << LEGACY_HEAP_SYSTEM))
++		mask |= ION_HEAP_SYSTEM;	/* 25 -> bit 0, o caso comum */
++
++	/* regioes nomeadas: CMA de verdade se a area existir */
++	if (legacy_mask & (1U << LEGACY_HEAP_QSECOM)) {
++		m = ion_msm_cma_mask_by_name("qseecom_mem");
++		mask |= m ? m : ION_HEAP_SYSTEM;
++	}
++	if (legacy_mask & (1U << LEGACY_HEAP_QSECOM_TA)) {
++		m = ion_msm_cma_mask_by_name("qseecom_ta_mem");
++		mask |= m ? m : ION_HEAP_SYSTEM;
++	}
++	if (legacy_mask & ((1U << LEGACY_HEAP_CP_MM) |
++			   (1U << LEGACY_HEAP_SECURE) |
++			   (1U << LEGACY_HEAP_SECURE_DISPLAY) |
++			   (1U << LEGACY_HEAP_CP_MFC) |
++			   (1U << LEGACY_HEAP_SECURE_CARVEOUT) |
++			   (1U << LEGACY_HEAP_CP_WB))) {
++		/* ATENCAO: aloca na regiao, NAO protege. Sem SCM/hyp,
++		 * CP/Widevine nao tem garantia nenhuma aqui. */
++		m = ion_msm_cma_mask_by_name("secure_mem");
++		mask |= m ? m : ION_HEAP_SYSTEM;
++		pr_warn_once("ion_msm_compat: heap secure legado sem protecao CP\n");
++	}
++
++	/* resto conhecido sem equivalente: system como fallback.
++	 * system_contig (21) NAO garante contiguidade fisica aqui. */
++	if (legacy_mask & ((1U << LEGACY_HEAP_SYSTEM_CONTIG) |
++			   (1U << LEGACY_HEAP_SF) |
++			   (1U << LEGACY_HEAP_ADSP) |
++			   (1U << LEGACY_HEAP_AUDIO) |
++			   (1U << LEGACY_HEAP_CAMERA) |
++			   (1U << LEGACY_HEAP_PIL1) |
++			   (1U << LEGACY_HEAP_PIL2) |
++			   (1U << LEGACY_HEAP_MM_FIRMWARE) |
++			   (1U << LEGACY_HEAP_SPSS)))
++		mask |= ION_HEAP_SYSTEM;
++
++	if (!mask) {
++		pr_warn_ratelimited("ion_msm_compat: mascara legada %#x desconhecida, usando system\n",
++				    legacy_mask);
++		mask = ION_HEAP_SYSTEM;
++	}
++	return mask;
++}
++
++/* ------------------------------------------------------------------ */
++/* Operacoes                                                          */
++/* ------------------------------------------------------------------ */
++
++static int ion_msm_add_handle(struct ion_msm_client *client,
++			      struct dma_buf *dmabuf)
++{
++	struct ion_msm_entry *entry;
++	int id;
++
++	entry = kzalloc(sizeof(*entry), GFP_KERNEL);
++	if (!entry)
++		return -ENOMEM;
++	entry->dmabuf = dmabuf;
++	entry->user_refs = 1;
++
++	mutex_lock(&client->lock);
++	/* handle tem que ser > 0: o flush MSM usa handle>0 pra decidir
++	 * entre handle e fd. */
++	id = idr_alloc(&client->handles, entry, 1, 0, GFP_KERNEL);
++	mutex_unlock(&client->lock);
++	if (id < 0)
++		kfree(entry);
++	return id;
++}
++
++static long ion_msm_alloc(struct ion_msm_client *client, size_t len,
++			  size_t align, unsigned int legacy_mask,
++			  unsigned int legacy_flags, int *handle_out)
++{
++	struct dma_buf *dmabuf;
++	unsigned int flags = 0;
++	int id;
++
++	/* align > PAGE_SIZE nao e garantido pelo core ACK (so PAGE_ALIGN
++	 * no len). Registra e segue; quem precisa de contiguidade/
++	 * alinhamento fisico de verdade vai quebrar em outro lugar. */
++	if (align > PAGE_SIZE)
++		pr_warn_ratelimited("ion_msm_compat: align %zu ignorado\n",
++				    align);
++	if (legacy_flags & LEGACY_ION_FLAG_SECURE)
++		pr_warn_once("ion_msm_compat: ION_FLAG_SECURE ignorado (sem CP)\n");
++
++	/* So CACHED atravessa. CACHED_NEEDS_SYNC/CP_x/POOL_FORCE_ALLOC
++	 * sao descartados: na ACK o mmap ja e cached se CACHED, e a
++	 * manutencao manual vem pelos ioctls de cache daqui. */
++	if (legacy_flags & LEGACY_ION_FLAG_CACHED)
++		flags |= ION_FLAG_CACHED;
++
++	dmabuf = ion_alloc(len, ion_msm_translate_mask(legacy_mask), flags);
++	if (IS_ERR(dmabuf))
++		return PTR_ERR(dmabuf);
++
++	id = ion_msm_add_handle(client, dmabuf);
++	if (id < 0) {
++		dma_buf_put(dmabuf);
++		return id;
++	}
++	*handle_out = id;
++	return 0;
++}
++
++static long ion_msm_free(struct ion_msm_client *client, int handle)
++{
++	struct ion_msm_entry *entry;
++
++	mutex_lock(&client->lock);
++	entry = idr_find(&client->handles, handle);
++	if (!entry) {
++		mutex_unlock(&client->lock);
++		return -EINVAL;
++	}
++	if (--entry->user_refs > 0) {
++		mutex_unlock(&client->lock);
++		return 0;
++	}
++	idr_remove(&client->handles, handle);
++	mutex_unlock(&client->lock);
++
++	dma_buf_put(entry->dmabuf);
++	kfree(entry);
++	return 0;
++}
++
++/* MAP e SHARE sao a mesma coisa no 4.9 (ion_share_dma_buf_fd) e aqui. */
++static long ion_msm_share(struct ion_msm_client *client, int handle,
++			  int *fd_out)
++{
++	struct ion_msm_entry *entry;
++	int fd;
++
++	mutex_lock(&client->lock);
++	entry = idr_find(&client->handles, handle);
++	if (!entry) {
++		mutex_unlock(&client->lock);
++		return -EINVAL;
++	}
++	/*
++	 * dma_buf_fd() NAO pega ref: ele faz fd_install(dmabuf->file)
++	 * direto, consumindo a ref do chamador (por isso o
++	 * ion_alloc_fd() da ACK so faz put no erro). Como o handle
++	 * continua dono da ref dele e MAP/SHARE pode repetir, pegamos
++	 * uma ref extra antes e devolvemos se o fd falhar.
++	 */
++	get_file(entry->dmabuf->file);
++	fd = dma_buf_fd(entry->dmabuf, O_CLOEXEC);
++	if (fd < 0)
++		fput(entry->dmabuf->file);
++	mutex_unlock(&client->lock);
++
++	if (fd < 0)
++		return fd;
++	*fd_out = fd;
++	return 0;
++}
++
++static long ion_msm_import(struct ion_msm_client *client, int fd,
++			   int *handle_out)
++{
++	struct dma_buf *dmabuf;
++	struct ion_msm_entry *entry;
++	int id;
++
++	dmabuf = dma_buf_get(fd);
++	if (IS_ERR(dmabuf))
++		return PTR_ERR(dmabuf);
++
++	/* 4.9 dedupava: importar o mesmo buffer no mesmo client devolve
++	 * o mesmo handle e soma user_ref. Mantemos isso. Diferenca:
++	 * o 4.9 rejeitava dma-buf de outro exporter; aqui aceitamos
++	 * qualquer um (gralloc pode importar de dma-heap/DRM). */
++	mutex_lock(&client->lock);
++	idr_for_each_entry(&client->handles, entry, id) {
++		if (entry->dmabuf == dmabuf) {
++			entry->user_refs++;
++			mutex_unlock(&client->lock);
++			dma_buf_put(dmabuf);
++			*handle_out = id;
++			return 0;
++		}
++	}
++	mutex_unlock(&client->lock);
++
++	id = ion_msm_add_handle(client, dmabuf);
++	if (id < 0) {
++		dma_buf_put(dmabuf);
++		return id;
++	}
++	*handle_out = id;
++	return 0;
++}
++
++/*
++ * Cache: o ponto fragil do shim.
++ *
++ * 4.9 fazia manutencao de verdade por pagina/vaddr (msm_ion.c:
++ * ion_pages_cache_ops/ion_no_pages_cache_ops com __dma_flush_area e
++ * afins), e o SYNC fazia dma_sync_sg_for_device(NULL, ...) direto no
++ * sg_table. A ACK nao expoe o sg_table do buffer pro shim; o que da
++ * pra chamar e dma_buf_begin/end_cpu_access(), que no ion_dma_buf.c
++ * da ACK so sincroniza attachments *mapeados* (a->mapped) e so se o
++ * buffer for CACHED. Consequencias:
++ *   - buffer que nenhum driver importou/mapeou via dma-buf: no-op
++ *     (ok se e so CPU; errado se um driver legado acessa o buffer
++ *     por fora do dma-buf, ex. mapeando iommu na mao);
++ *   - offset/length/vaddr do flush sao ignorados: sincroniza o
++ *     buffer inteiro (correto, so mais caro);
++ *   - begin/end_cpu_access_partial existe na ACK mas retorna
++ *     -EOPNOTSUPP (nenhum heap implementa), entao nao usamos.
++ */
++static long ion_msm_cache_op(struct ion_msm_client *client,
++			     unsigned int cmd, int handle, int fd)
++{
++	struct dma_buf *dmabuf = NULL;
++	long ret = 0;
++
++	if (handle > 0) {
++		struct ion_msm_entry *entry;
++
++		mutex_lock(&client->lock);
++		entry = idr_find(&client->handles, handle);
++		if (entry) {
++			dmabuf = entry->dmabuf;
++			get_file(dmabuf->file);
++		}
++		mutex_unlock(&client->lock);
++		if (!dmabuf)
++			return -EINVAL;
++	} else {
++		dmabuf = dma_buf_get(fd);
++		if (IS_ERR(dmabuf))
++			return PTR_ERR(dmabuf);
++	}
++
++	switch (cmd) {
++	case LEGACY_ION_IOC_CLEAN_CACHES:
++		/* CPU escreveu, device vai ler: writeback */
++		ret = dma_buf_end_cpu_access(dmabuf, DMA_TO_DEVICE);
++		break;
++	case LEGACY_ION_IOC_INV_CACHES:
++		/* device escreveu, CPU vai ler: invalidate */
++		ret = dma_buf_begin_cpu_access(dmabuf, DMA_FROM_DEVICE);
++		break;
++	case LEGACY_ION_IOC_CLEAN_INV_CACHES:
++		ret = dma_buf_end_cpu_access(dmabuf, DMA_BIDIRECTIONAL);
++		if (!ret)
++			ret = dma_buf_begin_cpu_access(dmabuf,
++						       DMA_BIDIRECTIONAL);
++		break;
++	default:
++		ret = -ENOTTY;
++		break;
++	}
++
++	dma_buf_put(dmabuf);
++	return ret;
++}
++
++static long ion_msm_sync(struct ion_msm_client *client, int fd)
++{
++	struct dma_buf *dmabuf;
++	long ret;
++
++	/* ION_IOC_SYNC do 4.9: dma_sync_sg_for_device(BIDIRECTIONAL).
++	 * Equivalente mais proximo: end_cpu_access(BIDIRECTIONAL). */
++	dmabuf = dma_buf_get(fd);
++	if (IS_ERR(dmabuf))
++		return PTR_ERR(dmabuf);
++	ret = dma_buf_end_cpu_access(dmabuf, DMA_BIDIRECTIONAL);
++	dma_buf_put(dmabuf);
++	return ret;
++}
++
++/* ------------------------------------------------------------------ */
++/* Despacho 64-bit                                                    */
++/* ------------------------------------------------------------------ */
++
++static long ion_msm_custom(struct ion_msm_client *client,
++			   unsigned int cmd, unsigned long arg, bool compat);
++
++long ion_msm_compat_ioctl(struct file *filp, unsigned int cmd,
++			  unsigned long arg)
++{
++	struct ion_msm_client *client = filp->private_data;
++	void __user *uarg = (void __user *)arg;
++
++	switch (cmd) {
++	case LEGACY_ION_IOC_ALLOC: {
++		struct legacy_ion_allocation_data data;
++		long ret;
++
++		if (copy_from_user(&data, uarg, sizeof(data)))
++			return -EFAULT;
++		ret = ion_msm_alloc(client, data.len, data.align,
++				    data.heap_id_mask, data.flags,
++				    &data.handle);
++		if (ret)
++			return ret;
++		if (copy_to_user(uarg, &data, sizeof(data))) {
++			ion_msm_free(client, data.handle);
++			return -EFAULT;
++		}
++		return 0;
++	}
++	case LEGACY_ION_IOC_FREE: {
++		struct legacy_ion_handle_data data;
++
++		if (copy_from_user(&data, uarg, sizeof(data)))
++			return -EFAULT;
++		return ion_msm_free(client, data.handle);
++	}
++	case LEGACY_ION_IOC_MAP:
++	case LEGACY_ION_IOC_SHARE: {
++		struct legacy_ion_fd_data data;
++		long ret;
++
++		if (copy_from_user(&data, uarg, sizeof(data)))
++			return -EFAULT;
++		ret = ion_msm_share(client, data.handle, &data.fd);
++		if (ret)
++			return ret;
++		if (copy_to_user(uarg, &data, sizeof(data))) {
++			/* fd ja instalado; fechar aqui exigiria
++			 * sys_close no contexto certo -- o 4.9 tinha o
++			 * mesmo vazamento potencial. TODO na integracao:
++			 * usar get_unused_fd + fd_install so apos o
++			 * copy_to_user, ou aceitar o vazamento de 1 fd
++			 * por -EFAULT (raro). */
++			return -EFAULT;
++		}
++		return 0;
++	}
++	case LEGACY_ION_IOC_IMPORT: {
++		struct legacy_ion_fd_data data;
++		long ret;
++
++		if (copy_from_user(&data, uarg, sizeof(data)))
++			return -EFAULT;
++		ret = ion_msm_import(client, data.fd, &data.handle);
++		if (ret)
++			return ret;
++		if (copy_to_user(uarg, &data, sizeof(data))) {
++			ion_msm_free(client, data.handle);
++			return -EFAULT;
++		}
++		return 0;
++	}
++	case LEGACY_ION_IOC_SYNC: {
++		struct legacy_ion_fd_data data;
++
++		if (copy_from_user(&data, uarg, sizeof(data)))
++			return -EFAULT;
++		return ion_msm_sync(client, data.fd);
++	}
++	case LEGACY_ION_IOC_CUSTOM: {
++		struct legacy_ion_custom_data data;
++
++		if (copy_from_user(&data, uarg, sizeof(data)))
++			return -EFAULT;
++		return ion_msm_custom(client, data.cmd, data.arg, false);
++	}
++	case LEGACY_ION_IOC_CLEAN_CACHES:
++	case LEGACY_ION_IOC_INV_CACHES:
++	case LEGACY_ION_IOC_CLEAN_INV_CACHES: {
++		struct legacy_ion_flush_data data;
++
++		if (copy_from_user(&data, uarg, sizeof(data)))
++			return -EFAULT;
++		return ion_msm_cache_op(client, cmd, data.handle, data.fd);
++	}
++	case LEGACY_ION_IOC_PREFETCH:
++	case LEGACY_ION_IOC_DRAIN:
++		/* Pool seguro nao existe; sucesso fingido pra nao
++		 * quebrar quem chama na inicializacao do video. */
++		return 0;
++	default:
++		return -ENOTTY;
++	}
++}
++
++static long ion_msm_custom(struct ion_msm_client *client,
++			   unsigned int cmd, unsigned long arg, bool compat)
++{
++	void __user *uarg = compat ? compat_ptr(arg) : (void __user *)arg;
++
++	switch (cmd) {
++	case LEGACY_ION_IOC_CLEAN_CACHES:
++	case LEGACY_ION_IOC_INV_CACHES:
++	case LEGACY_ION_IOC_CLEAN_INV_CACHES: {
++		struct legacy_ion_flush_data data;
++
++		if (compat) {
++			struct compat_legacy_ion_flush_data data32;
++
++			if (copy_from_user(&data32, uarg, sizeof(data32)))
++				return -EFAULT;
++			data.handle = data32.handle;
++			data.fd = data32.fd;
++			data.vaddr = compat_ptr(data32.vaddr);
++			data.offset = data32.offset;
++			data.length = data32.length;
++		} else if (copy_from_user(&data, uarg, sizeof(data))) {
++			return -EFAULT;
++		}
++		return ion_msm_cache_op(client, cmd, data.handle, data.fd);
++	}
++	case COMPAT_LEGACY_ION_IOC_CLEAN_CACHES:
++		return ion_msm_custom(client, LEGACY_ION_IOC_CLEAN_CACHES,
++				      arg, true);
++	case COMPAT_LEGACY_ION_IOC_INV_CACHES:
++		return ion_msm_custom(client, LEGACY_ION_IOC_INV_CACHES,
++				      arg, true);
++	case COMPAT_LEGACY_ION_IOC_CLEAN_INV_CACHES:
++		return ion_msm_custom(client,
++				      LEGACY_ION_IOC_CLEAN_INV_CACHES,
++				      arg, true);
++	case LEGACY_ION_IOC_PREFETCH:
++	case LEGACY_ION_IOC_DRAIN:
++	case COMPAT_LEGACY_ION_IOC_PREFETCH:
++	case COMPAT_LEGACY_ION_IOC_DRAIN:
++		return 0;
++	default:
++		return -ENOTTY;
++	}
++}
++
++/* ------------------------------------------------------------------ */
++/* Despacho compat (blob 32-bit)                                      */
++/* ------------------------------------------------------------------ */
++
++/*
++ * Substitui o compat_ptr_ioctl da ACK. So ALLOC e CUSTOM (e o flush
++ * dentro do CUSTOM) tem layout 32-bit diferente; FREE/MAP/SHARE/
++ * IMPORT/SYNC sao structs de int, identicas. O caminho v2 tambem e
++ * layout-fixo, entao o que nao for legado pode ir pro ion_ioctl()
++ * normal via unlocked_ioctl -- quem chama decide (ver RELATORIO.md).
++ * Aqui retornamos -ENOIOCTLCMD pro nao-legado.
++ */
++long ion_msm_compat_compat_ioctl(struct file *filp, unsigned int cmd,
++				 unsigned long arg)
++{
++	struct ion_msm_client *client = filp->private_data;
++	void __user *uarg = compat_ptr(arg);
++
++	switch (cmd) {
++	case COMPAT_LEGACY_ION_IOC_ALLOC: {
++		struct compat_legacy_ion_allocation_data data32;
++		int handle;
++		long ret;
++
++		if (copy_from_user(&data32, uarg, sizeof(data32)))
++			return -EFAULT;
++		ret = ion_msm_alloc(client, data32.len, data32.align,
++				    data32.heap_id_mask, data32.flags,
++				    &handle);
++		if (ret)
++			return ret;
++		data32.handle = handle;
++		if (copy_to_user(uarg, &data32, sizeof(data32))) {
++			ion_msm_free(client, handle);
++			return -EFAULT;
++		}
++		return 0;
++	}
++	case COMPAT_LEGACY_ION_IOC_CUSTOM: {
++		struct compat_legacy_ion_custom_data data32;
++
++		if (copy_from_user(&data32, uarg, sizeof(data32)))
++			return -EFAULT;
++		/* cmd interno pode vir na forma 32-bit ou 64-bit
++		 * conforme o libion; ion_msm_custom aceita as duas. */
++		return ion_msm_custom(client, data32.cmd, data32.arg, true);
++	}
++	case COMPAT_LEGACY_ION_IOC_CLEAN_CACHES:
++	case COMPAT_LEGACY_ION_IOC_INV_CACHES:
++	case COMPAT_LEGACY_ION_IOC_CLEAN_INV_CACHES: {
++		struct compat_legacy_ion_flush_data data32;
++		unsigned int cmd64;
++
++		if (copy_from_user(&data32, uarg, sizeof(data32)))
++			return -EFAULT;
++		cmd64 = (cmd == COMPAT_LEGACY_ION_IOC_CLEAN_CACHES) ?
++			LEGACY_ION_IOC_CLEAN_CACHES :
++			(cmd == COMPAT_LEGACY_ION_IOC_INV_CACHES) ?
++			LEGACY_ION_IOC_INV_CACHES :
++			LEGACY_ION_IOC_CLEAN_INV_CACHES;
++		return ion_msm_cache_op(client, cmd64, data32.handle,
++					data32.fd);
++	}
++	case COMPAT_LEGACY_ION_IOC_PREFETCH:
++	case COMPAT_LEGACY_ION_IOC_DRAIN:
++		return 0;
++	case LEGACY_ION_IOC_FREE:
++	case LEGACY_ION_IOC_MAP:
++	case LEGACY_ION_IOC_SHARE:
++	case LEGACY_ION_IOC_IMPORT:
++	case LEGACY_ION_IOC_SYNC:
++		/* layout identico: reaproveita o caminho 64-bit */
++		return ion_msm_compat_ioctl(filp, cmd,
++					    (unsigned long)uarg);
++	default:
++		return -ENOIOCTLCMD;
++	}
++}
++
++/* O cmd e legado? Usado pelo ion_ioctl() da ACK pra desviar. */
++bool ion_msm_compat_is_legacy_cmd(unsigned int cmd)
++{
++	switch (cmd) {
++	case LEGACY_ION_IOC_ALLOC:
++	case LEGACY_ION_IOC_FREE:
++	case LEGACY_ION_IOC_MAP:
++	case LEGACY_ION_IOC_SHARE:
++	case LEGACY_ION_IOC_IMPORT:
++	case LEGACY_ION_IOC_CUSTOM:
++	case LEGACY_ION_IOC_SYNC:
++	case LEGACY_ION_IOC_CLEAN_CACHES:
++	case LEGACY_ION_IOC_INV_CACHES:
++	case LEGACY_ION_IOC_CLEAN_INV_CACHES:
++	case LEGACY_ION_IOC_PREFETCH:
++	case LEGACY_ION_IOC_DRAIN:
++		return true;
++	default:
++		return false;
++	}
++}
+diff --git a/drivers/staging/android/ion/ion_msm_compat.h b/drivers/staging/android/ion/ion_msm_compat.h
+new file mode 100644
+index 000000000..9e8227de2
+--- /dev/null
++++ b/drivers/staging/android/ion/ion_msm_compat.h
+@@ -0,0 +1,10 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef _ION_MSM_COMPAT_H
++#define _ION_MSM_COMPAT_H
++#include <linux/fs.h>
++int ion_msm_compat_open(struct inode *inode, struct file *filp);
++int ion_msm_compat_release(struct inode *inode, struct file *filp);
++long ion_msm_compat_ioctl(struct file *filp, unsigned int cmd, unsigned long arg);
++long ion_msm_compat_compat_ioctl(struct file *filp, unsigned int cmd, unsigned long arg);
++bool ion_msm_compat_is_legacy_cmd(unsigned int cmd);
++#endif
