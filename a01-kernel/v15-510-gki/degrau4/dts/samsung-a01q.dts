@@ -1,0 +1,429 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Samsung Galaxy A01 (a01q/SM-A015M) — SDM439, degrau 1 kernel 5.10.
+ * Cola do SoC apenas: GCC/RPMCC/RPMPD/pinctrl/watchdog. Periféricos
+ * (eMMC/SD/UART/USB/SPMI filhos) nascem disabled no sdm439.dtsi e
+ * ligam no degrau 2, um a um. NÃO testado, NÃO flashar sem backup
+ * TWRP novo fora do SD formatado, bateria >50% e ordem da Lizi.
+ * qcom,board-id omitido de propósito: DTBO stock tem 9 overlays
+ * board-id <0xb 0xf1..0xf9> (SM-A015F) e o da placa SM-A015M da
+ * Lizi não foi confirmado — não inventar.
+ */
+/dts-v1/;
+
+#include "sdm439.dtsi"
+
+/ {
+	model = "Samsung Galaxy A01";
+	compatible = "samsung,a01q", "qcom,sdm439";
+	qcom,msm-id = <353 0>;
+	qcom,pmic-id = <0x10016 0x25 0 0>;
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+	};
+
+	/* 2 GiB: aparelho conhecido da Lizi; ABL pode corrigir o reg.
+	 * Variantes de RAM do A01 existem — confirmar antes de boot. */
+	memory {
+		device_type = "memory";
+		reg = <0x0 0x80000000 0x0 0x80000000>;
+	};
+
+	vph_pwr: vph-pwr-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "vph_pwr";
+		regulator-min-microvolt = <3700000>;
+		regulator-max-microvolt = <3700000>;
+		regulator-always-on; regulator-boot-on;
+	};
+	gpio_keys: gpio-keys {
+		compatible = "gpio-keys";
+		pinctrl-names = "default"; pinctrl-0 = <&gpio_key_default>;
+		vol_up {
+			label = "volume_up";
+			gpios = <&tlmm 91 GPIO_ACTIVE_LOW>;
+			linux,input-type = <EV_KEY>; linux,code = <KEY_VOLUMEUP>;
+			debounce-interval = <15>; linux,can-disable; gpio-key,wakeup;
+		};
+	};
+};
+
+/* degrau 2: ligar perifericos (sem supports-cqe, USB peripheral) */
+&sdhc_1 {
+	vmmc-supply = <&pm8953_l8>; vqmmc-supply = <&pm8953_l5>;
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&sdc1_default>; pinctrl-1 = <&sdc1_sleep>;
+	cap-mmc-highspeed; mmc-ddr-1_8v; mmc-hs200-1_8v; mmc-hs400-1_8v;
+	status = "okay";
+};
+&sdhc_2 {
+	vmmc-supply = <&pm8953_l11>; vqmmc-supply = <&pm8953_l12>;
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&sdc2_default &sdc2_cd_default>;
+	pinctrl-1 = <&sdc2_sleep &sdc2_cd_default>;
+	cd-gpios = <&tlmm 67 GPIO_ACTIVE_HIGH>;
+	cap-sd-highspeed; sd-uhs-sdr104; sd-uhs-sdr50; sd-uhs-ddr50;
+	status = "okay";
+};
+&blsp1_uart2 { status = "okay"; };
+&usb_hs_phy {
+	vdd-supply = <&pm8953_l23>;
+	vdda1p8-supply = <&pm8953_l7>;
+	vdda3p3-supply = <&pm8953_l13>;
+	status = "okay";
+};
+&usb { status = "okay"; };
+
+/* degrau 3: simple-framebuffer splash (molde olive SDM439).
+ * HIPOTESE nao provada no A01: offset +0x1000, 720x1520 r8g8b8.
+ * Segura clocks MDSS+GDSC; KMS disabled sem PHY12nm/painel. */
+/ {
+	chosen {
+		framebuffer@90001000 {
+			compatible = "simple-framebuffer";
+			reg = <0x0 0x90001000 0x0 0x478000>;
+			width = <720>; height = <1520>;
+			stride = <2880>; format = "r8g8b8";
+			clocks = <&gcc GCC_MDSS_MDP_CLK>,
+				 <&gcc GCC_MDSS_PCLK0_CLK>,
+				 <&gcc GCC_MDSS_BYTE0_CLK>,
+				 <&gcc GCC_MDSS_ESC0_CLK>,
+				 <&gcc GCC_MDSS_AHB_CLK>,
+				 <&gcc GCC_MDSS_AXI_CLK>,
+				 <&gcc GCC_MDSS_VSYNC_CLK>;
+			clock-names = "mdp", "pixel", "byte", "esc",
+				      "iface", "bus", "vsync";
+			power-domains = <&gcc MDSS_GDSC>;
+		};
+	};
+	backlight: backlight {
+		compatible = "pwm-backlight";
+		pwms = <&pm8953_pwm 0 100000>;
+		power-supply = <&pm8953_l5>;
+		brightness-levels = <0 16 32 64 96 128 160 192 224 255>;
+		default-brightness-level = <7>;
+		status = "disabled";
+	};
+};
+
+/* degrau 4: bateria pre-identidade, sem OCV (perfil Samsung nao
+ * confirmado; DTBO local SM-A015F). 500mA/4,20V; tetos duros
+ * no driver FCC/ICL<=1,0A, FV<=4,40V. charge-term stock 100mA. */
+&{/} {
+	battery: battery {
+		compatible = "simple-battery";
+		charge-full-design-microamp-hours = <3000000>;
+		voltage-min-design-microvolt = <3400000>;
+		voltage-max-design-microvolt = <4200000>;
+		constant-charge-current-max-microamp = <500000>;
+		constant-charge-voltage-max-microvolt = <4200000>;
+		charge-term-current-microamp = <100000>;
+	};
+};
+
+&pm8953_regulators {
+	pm8953_l9: l9 {
+		regulator-min-microvolt = <3000000>;
+		regulator-max-microvolt = <3300000>;
+	};
+
+	pm8953_l19: l19 {
+		regulator-min-microvolt = <1224000>;
+		regulator-max-microvolt = <1356000>;
+	};
+};
+
+/*
+ * SMP2P do WCNSS. Stock: qcom,smp2p-wcnss, remote-pid 4,
+ * IRQ SPI 143 (0x8f) edge-rising, irq-bitmask 0x40000
+ * (bit 18 -> qcom,ipc = <&apcs 8 18>).
+ * qcom,smem = <451>, <431> e local-pid 0: forma mainline
+ * (msm8916.dtsi); NÃO-VERIFICADO no stock (downstream não
+ * expõe esses IDs nesse nó).
+ */
+/ {
+	smp2p-wcnss {
+		compatible = "qcom,smp2p";
+		qcom,smem = <451>, <431>;
+
+		interrupts = <GIC_SPI 143 IRQ_TYPE_EDGE_RISING>;
+		qcom,ipc = <&apcs 8 18>;
+
+		qcom,local-pid = <0>;
+		qcom,remote-pid = <4>;
+
+		wcnss_smp2p_out: master-kernel {
+			qcom,entry-name = "master-kernel";
+			#qcom,smem-state-cells = <1>;
+		};
+
+		wcnss_smp2p_in: slave-kernel {
+			qcom,entry-name = "slave-kernel";
+			interrupt-controller;
+			#interrupt-cells = <2>;
+		};
+	};
+
+	/*
+	 * SMSM. Stock: qcom,smsm-wcnss, smsm-edge 6, IRQ SPI 144
+	 * (0x90) edge-rising, irq-bitmask 0x80000 (bit 19 ->
+	 * qcom,ipc-3 = <&apcs 8 19>; host 3 = wcnss).
+	 * Estrutura apps@0/wcnss@6 e ipc-1 (modem, bit 13):
+	 * forma mainline msm8916.dtsi. NÃO-VERIFICADO: se outra
+	 * frente (modem/adsp) criar /smsm, os nós fundem por
+	 * caminho — não duplicar filhos apps/hexagon/wcnss.
+	 */
+	smsm {
+		compatible = "qcom,smsm";
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		qcom,ipc-1 = <&apcs 8 13>;
+		qcom,ipc-3 = <&apcs 8 19>;
+
+		apps_smsm: apps@0 {
+			reg = <0>;
+			#qcom,smem-state-cells = <1>;
+		};
+
+		hexagon_smsm: hexagon@1 {
+			reg = <1>;
+			interrupts = <GIC_SPI 26 IRQ_TYPE_EDGE_RISING>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+		};
+
+		wcnss_smsm: wcnss@6 {
+			reg = <6>;
+			interrupts = <GIC_SPI 144 IRQ_TYPE_EDGE_RISING>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+		};
+	};
+};
+
+/*
+ * Pinctrl ativo, literal do stock (wcnss_default): função por
+ * pino gpio76=wcss_wlan2, 77=wcss_wlan1, 78=wcss_wlan0,
+ * 79/80=wcss_wlan, drive 6, pull-up. Funções conferidas no
+ * pinctrl-msm8917.c da árvore (PINGROUP 76-80).
+ * Stock também tem wcnss_sleep (mesmas funções, drive 2,
+ * pull-down); NÃO incluído como estado: nenhum consumidor
+ * 5.10 aqui pede "sleep" — pendência registrada, não chute.
+ */
+&tlmm {
+	wcnss_pin_a: wcnss-active-state {
+		wcss-wlan-pins {
+			pins = "gpio79", "gpio80";
+			function = "wcss_wlan";
+			drive-strength = <6>;
+			bias-pull-up;
+		};
+
+		wcss-wlan0-pins {
+			pins = "gpio78";
+			function = "wcss_wlan0";
+			drive-strength = <6>;
+			bias-pull-up;
+		};
+
+		wcss-wlan1-pins {
+			pins = "gpio77";
+			function = "wcss_wlan1";
+			drive-strength = <6>;
+			bias-pull-up;
+		};
+
+		wcss-wlan2-pins {
+			pins = "gpio76";
+			function = "wcss_wlan2";
+			drive-strength = <6>;
+			bias-pull-up;
+		};
+	};
+};
+
+/*
+ * O nó soc do msm8937.dtsi NÃO tem label (é só "soc {"), por
+ * isso &{/soc} por caminho em vez de &soc. Na integração,
+ * preferir adicionar o label soc: lá e trocar aqui — uma
+ * linha em cada arquivo, decisão da frente de integração.
+ */
+&{/soc} {
+	wcnss: remoteproc@a204000 {
+		/*
+		 * pronto-v3: stock tem qcom,is-pronto-v3 +
+		 * qcom,has-pronto-hw no qcom,wcnss-wlan.
+		 * "qcom,pronto" é o que o wcn36xx lê via
+		 * qcom,mmio pra detectar Pronto.
+		 * ATENÇÃO: nenhum driver da árvore comum casa
+		 * "qcom,pronto-v3-pil" hoje (só v1/v2).
+		 */
+		compatible = "qcom,pronto-v3-pil", "qcom,pronto";
+
+		/*
+		 * pmu 0xa21b000+0x3000: literal do stock
+		 * (qcom,pronto@a21b000). ccu/dxe
+		 * 0xa204000/0xa202000: forma mainline da
+		 * família (msm8916.dtsi, mesmos endereços);
+		 * NÃO-VERIFICADO no stock do A01 (o reg do
+		 * qcom,wcnss-wlan stock não lista esses dois).
+		 */
+		reg = <0x0a204000 0x2000>,
+		      <0x0a202000 0x1000>,
+		      <0x0a21b000 0x3000>;
+		reg-names = "ccu", "dxe", "pmu";
+
+		/*
+		 * Reserved-memory EXISTENTE: wcnss_fw_mem no
+		 * sdm439.dtsi, 0x8d600000+0x700000 (7 MiB),
+		 * literal do stock FDT[1] (phandle do
+		 * memory-region do qcom,pronto stock).
+		 * Região fixa com reg: o qcom_wcnss.c 5.10 usa
+		 * of_address_to_resource, não região dinâmica.
+		 * Não criar segunda região aqui.
+		 */
+		memory-region = <&wcnss_fw_mem>;
+
+		/*
+		 * wdog SPI 149 (0x95) edge-rising: literal do
+		 * stock. SMP2P in 0/1/3: stock confirma
+		 * err-fatal=0, err-ready=1, stop-ack=3
+		 * (gpio-err-fatal/ready/stop-ack do PIL stock,
+		 * remote-pid 4). handover=2: ordem mainline,
+		 * NÃO-VERIFICADO no stock.
+		 */
+		interrupts-extended = <&intc GIC_SPI 149 IRQ_TYPE_EDGE_RISING>,
+				      <&wcnss_smp2p_in 0 IRQ_TYPE_EDGE_RISING>,
+				      <&wcnss_smp2p_in 1 IRQ_TYPE_EDGE_RISING>,
+				      <&wcnss_smp2p_in 2 IRQ_TYPE_EDGE_RISING>,
+				      <&wcnss_smp2p_in 3 IRQ_TYPE_EDGE_RISING>;
+		interrupt-names = "wdog", "fatal", "ready",
+				  "handover", "stop-ack";
+
+		/*
+		 * Pronto-v3: CX/MX são power domains RPM, não
+		 * regulators. Stock: pronto-vddcx = pm8953
+		 * s2-level, pronto-vddmx = s7-level-ao; o
+		 * rpmpd SDM439 da árvore mapeia VDDCX=SMPA2,
+		 * VDDMX=SMPA7. NÃO-VERIFICADO: o stock vota
+		 * MX na variante _ao (always-on) e aqui vai
+		 * SDM439_VDDMX (não _AO) seguindo a forma
+		 * mainline pronto-v3 — conferir na frente W1
+		 * antes de ligar, é voto de tensão real.
+		 * IDs SDM439_VDDCX=1/SDM439_VDDMX=4 existem no
+		 * qcom-rpmpd.h da árvore comum.
+		 */
+		power-domains = <&rpmpd SDM439_VDDCX>,
+				<&rpmpd SDM439_VDDMX>;
+		power-domain-names = "cx", "mx";
+
+		/*
+		 * Único regulator do núcleo: vddpx 1,8 V =
+		 * pm8953_l5 (stock: pronto-vddpx e
+		 * iris-vdddig no mesmo phandle, regulator-l5
+		 * 1,8 V fixo; label já existe no msm8937.dtsi).
+		 * Sem clocks aqui: o PIL stock tinha proxy
+		 * xo + vdd_pronto_pll=l7 durante o PAS —
+		 * NÃO traduzido e NÃO-VERIFICADO se o
+		 * pronto-v3 mainline precisa; pendência W1.
+		 * Sem firmware-name: o driver 5.10 fixa
+		 * "wcnss.mdt" no código, não lê do DT.
+		 */
+		vddpx-supply = <&pm8953_l5>;
+
+		qcom,smem-states = <&wcnss_smp2p_out 0>;
+		qcom,smem-state-names = "stop";
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&wcnss_pin_a>;
+
+		status = "okay"; /* degrau4 pronto-v3; firmware vendor */
+
+		/*
+		 * Iris filho platform device: é o que o
+		 * qcom_wcnss_iris.c 5.10 espera (populate do
+		 * pai). Compatible wcn3620: tensões stock
+		 * batem com wcn3620_data E wcn3680_data
+		 * (idênticas; muda XO 19,2 vs 48 MHz) —
+		 * 3620 pela família SDM439 2,4 GHz, resíduo
+		 * NÃO-VERIFICADO no RELATORIO.md §4. Não é
+		 * 3660/3660B (vddpa stock 3,3 V, vdddig 1,8 V).
+		 */
+		wcnss_iris: iris {
+			compatible = "qcom,wcn3620";
+
+			/*
+			 * Clock xo do iris: RPM_SMD_RF_CLK2 é a
+			 * forma mainline da família
+			 * (msm8916.dtsi; macro existe no
+			 * qcom,rpmcc.h da árvore). Stock lista
+			 * clocks "xo"/"rf_clk" no nó wlan, mas
+			 * com IDs downstream hasheados no GCC
+			 * — NÃO mapeável pro RPMCC a partir do
+			 * DTB. NÃO-VERIFICADO no A01.
+			 */
+			clocks = <&rpmcc RPM_SMD_RF_CLK2>;
+			clock-names = "xo";
+
+			/* Supplies: phandles stock resolvidos. */
+			vddxo-supply = <&pm8953_l7>;	/* 1,8 V */
+			vddrfa-supply = <&pm8953_l19>;	/* 1,3 V */
+			vddpa-supply = <&pm8953_l9>;	/* 3,3 V */
+			vdddig-supply = <&pm8953_l5>;	/* 1,8 V */
+		};
+
+		/*
+		 * SMD edge do Pronto. Stock: qcom,smd-wcnss,
+		 * edge 6, IRQ SPI 142 (0x8e) edge-rising,
+		 * irq-bitmask 0x20000 (bit 17 -> ipc 17).
+		 * remote-pid 4: idem SMP2P/PIL stock.
+		 */
+		smd-edge {
+			interrupts = <GIC_SPI 142 IRQ_TYPE_EDGE_RISING>;
+			qcom,ipc = <&apcs 8 17>;
+			qcom,smd-edge = <6>;
+			qcom,remote-pid = <4>;
+			label = "pronto";
+
+			wcnss_ctrl: wcnss {
+				compatible = "qcom,wcnss";
+				qcom,smd-channels = "WCNSS_CTRL";
+				qcom,mmio = <&wcnss>;
+
+				wcnss_bt: bluetooth {
+					compatible = "qcom,wcnss-bt";
+				};
+
+				wcnss_wifi: wifi {
+					compatible = "qcom,wcnss-wlan";
+
+					/*
+					 * tx/rx SPI 145/146
+					 * (0x91/0x92): stock declara
+					 * tipo 0; level-high é a
+					 * forma mainline/wcn36xx.
+					 */
+					interrupts = <GIC_SPI 145 IRQ_TYPE_LEVEL_HIGH>,
+						     <GIC_SPI 146 IRQ_TYPE_LEVEL_HIGH>;
+					interrupt-names = "tx", "rx";
+
+					/*
+					 * Bits SMSM tx-enable/
+					 * tx-rings-empty: forma
+					 * mainline, NÃO-VERIFICADO
+					 * no stock downstream.
+					 * Sem local-mac-address:
+					 * MAC vem do NV do aparelho.
+					 */
+					qcom,smem-states = <&apps_smsm 10>,
+							   <&apps_smsm 9>;
+					qcom,smem-state-names = "tx-enable",
+								"tx-rings-empty";
+				};
+			};
+		};
+	};
+};
+
