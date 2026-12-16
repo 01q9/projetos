@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Samsung Galaxy A01 (a01q/SM-A015M) — SDM439, degrau 1 kernel 5.10.
+ * Cola do SoC apenas: GCC/RPMCC/RPMPD/pinctrl/watchdog. Periféricos
+ * (eMMC/SD/UART/USB/SPMI filhos) nascem disabled no sdm439.dtsi e
+ * ligam no degrau 2, um a um. NÃO testado, NÃO flashar sem backup
+ * TWRP novo fora do SD formatado, bateria >50% e ordem da Lizi.
+ * qcom,board-id omitido de propósito: DTBO stock tem 9 overlays
+ * board-id <0xb 0xf1..0xf9> (SM-A015F) e o da placa SM-A015M da
+ * Lizi não foi confirmado — não inventar.
+ */
+/dts-v1/;
+
+#include "sdm439.dtsi"
+
+/ {
+	model = "Samsung Galaxy A01";
+	compatible = "samsung,a01q", "qcom,sdm439";
+	qcom,msm-id = <353 0>;
+	qcom,pmic-id = <0x10016 0x25 0 0>;
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+	};
+
+	/* 2 GiB: aparelho conhecido da Lizi; ABL pode corrigir o reg.
+	 * Variantes de RAM do A01 existem — confirmar antes de boot. */
+	memory {
+		device_type = "memory";
+		reg = <0x0 0x80000000 0x0 0x80000000>;
+	};
+
+	vph_pwr: vph-pwr-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "vph_pwr";
+		regulator-min-microvolt = <3700000>;
+		regulator-max-microvolt = <3700000>;
+		regulator-always-on; regulator-boot-on;
+	};
+	gpio_keys: gpio-keys {
+		compatible = "gpio-keys";
+		pinctrl-names = "default"; pinctrl-0 = <&gpio_key_default>;
+		vol_up {
+			label = "volume_up";
+			gpios = <&tlmm 91 GPIO_ACTIVE_LOW>;
+			linux,input-type = <EV_KEY>; linux,code = <KEY_VOLUMEUP>;
+			debounce-interval = <15>; linux,can-disable; gpio-key,wakeup;
+		};
+	};
+};
+
+/* degrau 2: ligar perifericos (sem supports-cqe, USB peripheral) */
+&sdhc_1 {
+	vmmc-supply = <&pm8953_l8>; vqmmc-supply = <&pm8953_l5>;
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&sdc1_default>; pinctrl-1 = <&sdc1_sleep>;
+	cap-mmc-highspeed; mmc-ddr-1_8v; mmc-hs200-1_8v; mmc-hs400-1_8v;
+	status = "okay";
+};
+&sdhc_2 {
+	vmmc-supply = <&pm8953_l11>; vqmmc-supply = <&pm8953_l12>;
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&sdc2_default &sdc2_cd_default>;
+	pinctrl-1 = <&sdc2_sleep &sdc2_cd_default>;
+	cd-gpios = <&tlmm 67 GPIO_ACTIVE_HIGH>;
+	cap-sd-highspeed; sd-uhs-sdr104; sd-uhs-sdr50; sd-uhs-ddr50;
+	status = "okay";
+};
+&blsp1_uart2 { status = "okay"; };
+&usb_hs_phy {
+	vdd-supply = <&pm8953_l23>;
+	vdda1p8-supply = <&pm8953_l7>;
+	vdda3p3-supply = <&pm8953_l13>;
+	status = "okay";
+};
+&usb { status = "okay"; };
