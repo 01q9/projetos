@@ -1,0 +1,1051 @@
+# Fragmento do degrau 1 integrado — kernel 5.10 monolítico pro A01 (a01q/SDM439)
+# Base: arch/arm64/configs/gki_defconfig da ACK common-android13-5.10
+# (android13-5.10-lts, 5.10.276) + a01q-510-degrau0.fragment (reproduzido
+# na íntegra na primeira metade) + cola do SoC built-in (segunda metade).
+# Escrito em 2026-12-15 a partir de PLANO-510.md, DEGRAU1-GCC-RPMCC.md,
+# DEGRAU1-PINCTRL-REGULATOR.md e DEGRAU1-WATCHDOG.md, com cada símbolo
+# conferido nos Kconfig da árvore local. NÃO aplicado, NÃO compilado,
+# nada flashado. Detalhe símbolo a símbolo: RELATORIO.md nesta pasta.
+#
+# Uso previsto (só depois que o port da cola entrar na árvore):
+#   scripts/kconfig/merge_config.sh -O out \
+#     arch/arm64/configs/gki_defconfig a01q-510-degrau1.fragment
+#   make O=out ARCH=arm64 LLVM=1 olddefconfig
+# (Este fragmento já inclui o degrau 0; não somar os dois.)
+#
+# AVISO DE MERGE — dois símbolos abaixo ainda NÃO existem na ACK 5.10 e
+# nascem com o port: MSM_GCC_8917 e PINCTRL_MSM8917. Rodar o merge antes
+# do port gera aviso do merge_config.sh ("Value requested ... not in
+# final .config") e os dois caem — esperado, não é erro do fragmento.
+# Todos os outros símbolos ativos já existem na árvore (conferido).
+#
+# Regra herdada do degrau 0: símbolo sem prompt, ligado via select de
+# outro, NÃO ganha linha ativa aqui (senão o merge reclama quando a
+# dependência não fecha). Eles aparecem só em comentário, dizendo quem
+# os seleciona: QCOM_GDSC, QCOM_RPMCC, PINCTRL_MSM, PM_GENERIC_DOMAINS
+# (+_OF), REGMAP_SPMI, INTERCONNECT_QCOM_SMD_RPM.
+#
+# Tudo =y, nada =m: monolítico sem KMI, e a cola (GCC/RPMCC/pinctrl/
+# watchdog) precisa estar viva antes do sdhci montar /data e antes da
+# janela de ~13 s do bite do watchdog do ABL.
+
+# =====================================================================
+# PARTE 1 — degrau 0 (verbatim de a01q-510-degrau0.fragment)
+# =====================================================================
+
+# --- LTO/CFI: o maior risco de RAM do gki_defconfig ---
+# gki_defconfig:101-102 liga LTO_CLANG_FULL + CFI_CLANG. Full LTO faz o
+# link virar compilação do kernel inteiro de uma vez (bitcode -> ELF) e
+# estoura a RAM da VM; CFI depende de LTO (arch/Kconfig:717) e ainda
+# quebraria código portado do 4.9/mainline nos degraus seguintes.
+# LTO_NONE é membro da choice de LTO (arch/Kconfig:678): escolhê-lo
+# desliga FULL e THIN de uma vez. CFI_CLANG cai junto, sem linha própria.
+# (LTO_CLANG sozinho é bool sem prompt, selecionado por FULL/THIN em
+# arch/Kconfig:634/687 — não é setável direto no fragmento.)
+CONFIG_LTO_NONE=y
+
+# Shadow Call Stack (gki_defconfig:100): só existe com clang
+# (arch/Kconfig:610, depends on CC_IS_CLANG). Desligar mantém a config
+# idêntica entre o build clang e o fallback GCC e tira instrumentação
+# de toda função. No build GCC esta linha gera um aviso inofensivo do
+# merge_config.sh (símbolo invisível sem clang), só isso.
+# CONFIG_SHADOW_CALL_STACK is not set
+
+# --- Debug info / BTF: exige pahole + libelf-dev, que a VM não tem ---
+# gki_defconfig:686-688 liga DEBUG_INFO + DWARF4 + DEBUG_INFO_BTF.
+# BTF espera o pahole pra converter DWARF (lib/Kconfig.debug:268) e o
+# link chama pahole -J (scripts/link-vmlinux.sh:223-237); sem pahole o
+# build morre no link. BTF também puxa resolve_btfids, que precisa de
+# libelf-dev (Makefile:1203-1211,1389) — a VM só tem a libelf runtime,
+# sem header. Desligar DEBUG_INFO derruba DWARF4 e BTF juntos (ficam
+# dentro do "if DEBUG_INFO", lib/Kconfig.debug:215), sem linha própria.
+# De quebra, some o -g de todo objeto: menos disco, menos RAM no link.
+# CONFIG_DEBUG_INFO is not set
+
+# --- Sanitizers e debug de memória: instrumentação cara, zero uso aqui ---
+# gki_defconfig:693-704 liga UBSAN (+TRAP+LOCAL_BOUNDS), KASAN
+# (+HW_TAGS), KFENCE, PAGE_OWNER e PAGE_PINNER. Tudo isso instrumenta
+# o kernel inteiro (compile mais lento, Image maior) pra caçar bug em
+# runtime — inútil num degrau que só quer provar que compila, e o
+# KASAN/UBSAN ainda brigaria com código portado depois. Desligar o pai
+# derruba os filhos (choice do KASAN, TRAP/LOCAL_BOUNDS do UBSAN).
+# CONFIG_KASAN is not set
+# CONFIG_UBSAN is not set
+# CONFIG_KFENCE is not set
+# CONFIG_PAGE_OWNER is not set
+# CONFIG_PAGE_PINNER is not set
+
+# --- IKHEADERS: exige cpio, que a VM não tem ---
+# gki_defconfig:15 liga IKHEADERS, que gera kheaders.tar.xz chamando
+# cpio (kernel/gen_kheaders.sh:71,79). Sem cpio na VM, o build quebra
+# no meio. Ninguém precisa de header dentro do kernel no degrau 0.
+# CONFIG_IKHEADERS is not set
+
+# --- Assinatura de módulo: monolítico não precisa ---
+# gki_defconfig:107-108 liga MODULE_SIG + MODULE_SIG_PROTECT (proteção
+# de símbolo GKI, init/Kconfig:2254 — KMI é irrelevante no monolítico).
+# MODULE_SIG puxa os hostprogs sign-file/extract-cert contra libcrypto
+# (scripts/Makefile:14-24) e geração de chave via openssl
+# (certs/Makefile:50-76). O openssl e os headers existem na VM, então
+# não é bloqueio — é só peso e superfície de falha sem benefício.
+# Desligar MODULE_SIG derruba PROTECT, MODULE_SIG_ALL e o FORCE junto.
+# CONFIG_MODULE_SIG is not set
+
+# Trim de símbolos exportados: já vem desligado (não está no
+# gki_defconfig e não tem default y, init/Kconfig:2385). Linha explícita
+# pra ninguém ligar depois achando que ajuda: no monolítico, símbolo
+# exportado a mais não custa nada e trim só atrapalharia módulo futuro.
+# CONFIG_TRIM_UNUSED_KSYMS is not set
+
+# WERROR tem default y (init/Kconfig:155) mesmo fora do gki_defconfig:
+# qualquer warning vira erro. Com o clang pinado da família certa isso
+# passa, mas no fallback GCC 10.3 (compilador que a ACK não testa) um
+# warning bobo mataria o degrau 0. Desligar não esconde erro de verdade
+# (implicit-function-declaration etc. continuam -Werror no Makefile:520).
+# CONFIG_WERROR is not set
+
+# --- O que o userspace LineageOS espera: manter ligado ---
+# Já estão =y no gki_defconfig (PSI:8, CGROUP_BPF:26, BPF_SYSCALL:38,
+# ANDROID_BINDERFS:574); reafirmar aqui protege contra alguém trocar a
+# base depois. eBPF/binderfs/PSI são justamente o que o 5.10 entrega
+# de graça pro Android 15/16 e o 4.9 não tinha.
+CONFIG_BPF_SYSCALL=y
+CONFIG_CGROUP_BPF=y
+CONFIG_PSI=y
+CONFIG_ANDROID_BINDERFS=y
+
+# =====================================================================
+# PARTE 2 — cola do SoC SDM439 built-in (degrau 1)
+# =====================================================================
+
+# --- Plataforma e infraestrutura que a cola cobra ---
+# ARCH_QCOM já é =y no gki_defconfig:52, mas o out/.config do degrau 0
+# saiu com ele DESLIGADO (e todos os ARCH_* desligados) — por isso a
+# linha explícita aqui: sem ARCH_QCOM, quase toda a cola abaixo fica
+# invisível e cai no merge sem fazer barulho. ARCH_QCOM seleciona
+# GPIOLIB e PINCTRL (arch/arm64/Kconfig.platforms:197-200); as duas
+# linhas seguintes são reafirmação, no mesmo espírito do degrau 0.
+CONFIG_ARCH_QCOM=y
+CONFIG_GPIOLIB=y
+CONFIG_PINCTRL=y
+# PM: QCOM_RPMPD depende de PM e QCOM_GDSC só seleciona
+# PM_GENERIC_DOMAINS "if PM" (drivers/clk/qcom/Kconfig:6-8).
+# PM_GENERIC_DOMAINS e PM_GENERIC_DOMAINS_OF são bool/def_bool sem
+# prompt (kernel/power/Kconfig:289-319): vêm por select/def_bool,
+# sem linha ativa.
+CONFIG_PM=y
+# RESET_CONTROLLER tem prompt (drivers/reset/Kconfig:5) e também é
+# selecionado por COMMON_CLK_QCOM; explícito porque os resets do GCC
+# são metade do trabalho dele (reset-controller no mesmo nó).
+CONFIG_RESET_CONTROLLER=y
+
+# --- Clocks: GCC (novo) + RPMCC (existe, falta a tabela do SoC) ---
+# COMMON_CLK_QCOM existe (drivers/clk/qcom/Kconfig:13, menuconfig,
+# depends ARCH_QCOM||COMPILE_TEST, select REGMAP_MMIO+RESET_CONTROLLER).
+# É a porteira: os drivers de clock qcom moram dentro do "if
+# COMMON_CLK_QCOM" (linha 20), inclusive o RPMCC e o futuro GCC.
+CONFIG_COMMON_CLK_QCOM=y
+# NOVO — nasce com o port: gcc-msm8917.c estendido cobre
+# 8917/8937/8940/QM215/SDM439 num arquivo só (não existe gcc-sdm439.c);
+# Kconfig a criar em drivers/clk/qcom/Kconfig no molde upstream:
+# tristate, depends on ARM64||COMPILE_TEST, select QCOM_GDSC.
+# QCOM_GDSC (bool sem prompt, Kconfig:6) vem por esse select.
+CONFIG_MSM_GCC_8917=y
+# RPMCC: o driver clk-smd-rpm.c já existe; faltam as tabelas
+# 8917/8937/8940 e o compatible que o SDM439 usa (pergunta aberta nº 1
+# do DEGRAU1-GCC-RPMCC.md — não há qcom,rpmcc-sdm439 no binding).
+# QCOM_CLK_SMD_RPM existe (Kconfig:62, depends QCOM_SMD_RPM, select
+# QCOM_RPMCC — bool sem prompt, Kconfig:10, sem linha ativa).
+CONFIG_QCOM_CLK_SMD_RPM=y
+# CPU clocks fora daqui de propósito: QCOM_A53PLL e
+# QCOM_CLK_APCS_MSM8916 existem (Kconfig:23/31), mas como 8937/439
+# modelam cluster/cpufreq é frente separada e não verificada; ligar o
+# driver do 8916 sem nó DT é código morto e com nó errado é risco.
+# CONFIG_QCOM_A53PLL=y
+# CONFIG_QCOM_CLK_APCS_MSM8916=y
+
+# --- Transporte SMD/RPM: sem isto, RPMCC/RPMPD/regulators não probam ---
+# Cadeia: HWSPINLOCK (já =y no gki) -> QCOM_SMEM -> RPMSG_QCOM_SMD
+# (select RPMSG) -> QCOM_SMD_RPM (depends RPMSG). Todos os símbolos
+# existem: drivers/soc/qcom/Kconfig:141/150, drivers/rpmsg/Kconfig:51
+# (depends MAILBOX, já =y no gki, e QCOM_SMEM).
+CONFIG_HWSPINLOCK_QCOM=y
+CONFIG_QCOM_SMEM=y
+CONFIG_RPMSG_QCOM_SMD=y
+# O driver smd-rpm.c existe; falta só o compatible do nó pai
+# (qcom,rpm-msm8937/-msm8953/sdm439 — nenhum existe hoje), 1 linha no
+# of_device_id junto do port. Sem ele o nó RPM não proba.
+CONFIG_QCOM_SMD_RPM=y
+
+# --- RPMPD: VDDCX/VDDMX como genpd (driver existe, falta o desc) ---
+# QCOM_RPMPD existe (drivers/soc/qcom/Kconfig:131, depends PM +
+# QCOM_SMD_RPM). O desc a portar é o estilo MSM8953/PM8953 (o PMIC do
+# A01), NÃO o 8917/PM8937 (SMPA2/LDOA3 — rails errados). Ligar o driver
+# sem consumidores de power-domain no primeiro boot: ninguém vota
+# nível de tensão até os IDs serem validados no DTB stock.
+CONFIG_QCOM_RPMPD=y
+
+# --- Regulators: PM8953 via RPM-SMD já existe; SPMI espera tabela ---
+# REGULATOR já é =y no gki. REGULATOR_QCOM_SMD_RPM existe
+# (drivers/regulator/Kconfig:863, depends QCOM_SMD_RPM) e a tabela
+# rpm_pm8953_regulators[] (s1-s7 + l1-l23) já está na árvore: zero
+# backport, só falta o nó RPM existir (acima). Não trazer a tabela
+# PM8937: é o PMIC dos boards 8917/8937, não o do A01.
+CONFIG_REGULATOR_QCOM_SMD_RPM=y
+# REGULATOR_QCOM_SPMI existe (Kconfig:875) mas NÃO tem tabela PM8953
+# (só pm8916/pm8941/pm8950/pm8994/pm660l): ligar agora não dá regulador
+# nenhum. Descomentar junto da tabela PM8953 (APC S5/S6), quando
+# cpufreq/CPR entrar. REGULATOR_QCOM_RPM (SSBI, PMIC velho) nunca.
+# CONFIG_REGULATOR_QCOM_SPMI=y
+
+# --- Interconnect: porteira aberta, plataforma a decidir ---
+# INTERCONNECT já é =y no gki. INTERCONNECT_QCOM existe
+# (drivers/interconnect/qcom/Kconfig:2, bool, depends ARCH_QCOM).
+CONFIG_INTERCONNECT_QCOM=y
+# INTERCONNECT_QCOM_SMD_RPM é tristate SEM prompt (Kconfig:95),
+# selecionado pelo driver de plataforma — que pro 8937/439 não existe
+# (só MSM8916/MSM8974/QCS404). Não ligar o do 8916 (tabela de NoC
+# errada). Decisão aberta do DEGRAU1-GCC-RPMCC.md §4.3: caminho A
+# (criar INTERCONNECT_QCOM_MSM8937 no modelo 5.10 de bus clocks, que
+# seleciona o SMD_RPM) ou caminho C (sem interconnect no bring-up,
+# voto fixo no RPMCC). Até decidir, nenhuma linha ativa aqui.
+# CONFIG_INTERCONNECT_QCOM_MSM8937=y
+
+# --- Pinctrl: TLMM (novo) + GPIO/MPP do PMIC via SPMI (existe) ---
+# NOVO — nasce com o port: pinctrl-msm8917.c (TLMM do 8917/8937; a
+# hipótese SDM439 = mesma tabela é NÃO VERIFICADA, conferir pino a
+# pino contra o DTB stock). Kconfig a criar em
+# drivers/pinctrl/qcom/Kconfig no molde do PINCTRL_MSM8916 (linha 116:
+# tristate, depends GPIOLIB&&OF, select PINCTRL_MSM).
+# PINCTRL_MSM (tristate sem prompt, Kconfig:4) vem por esse select.
+CONFIG_PINCTRL_MSM8917=y
+# GPIO/MPP do PMIC: PINCTRL_QCOM_SPMI_PMIC existe (Kconfig:182,
+# depends GPIOLIB&&OF&&SPMI, select REGMAP_SPMI — tristate sem prompt,
+# sem linha ativa) e compila pinctrl-spmi-gpio.o + pinctrl-spmi-mpp.o.
+# Ressalva: as tabelas locais conhecem pm8916/pm8937, NÃO pm8953 —
+# o driver entra, mas só proba quando a entrada PM8953 for portada
+# (contagem de GPIO/MPP sai do DTB stock).
+CONFIG_PINCTRL_QCOM_SPMI_PMIC=y
+
+# --- SPMI/PMIC: o árbitro que o gki desliga de propósito ---
+# SPMI já é =y no gki, mas SPMI_MSM_PMIC_ARB vem explicitamente
+# desligado nele ("is not set"), apesar do default ARCH_QCOM
+# (drivers/spmi/Kconfig:14) — sem esta linha, PM8953/PMI632 não
+# existem pro kernel. MFD_SPMI_PMIC existe (drivers/mfd/Kconfig:1068,
+# depends ARCH_QCOM+OF+SPMI, select REGMAP_SPMI) e é o pai dos nós
+# do PMIC (pon, rtc, regulators SPMI). POWER_RESET_QCOM_PON existe
+# (drivers/power/reset/Kconfig:119, depends MFD_SPMI_PMIC) e cobre o
+# restart via PMIC. Periféricos do PMIC (pwrkey, RTC, ADC, SDAM)
+# ficam no fragmento da frente SPMI, fora da cola mínima.
+CONFIG_SPMI_MSM_PMIC_ARB=y
+CONFIG_MFD_SPMI_PMIC=y
+CONFIG_POWER_RESET_QCOM_PON=y
+
+# --- TSENS: símbolo existe, falta o data_8937 ---
+# QCOM_TSENS existe (drivers/thermal/qcom/Kconfig:2, depends
+# QCOM_QFPROM + ARCH_QCOM||COMPILE_TEST); o port soma o data_8937
+# (bloco v1.4, diff pequeno upstream). Nº de sensores/slopes do
+# SDM439 NÃO VERIFICADO — não declarar o nó como qcom,tsens-v1
+# genérico como estado final (temperatura mentirosa).
+# QCOM_QFPROM existe (drivers/nvmem/Kconfig:110) e também serve a
+# calibração. THERMAL já é =y no gki.
+CONFIG_QCOM_QFPROM=y
+CONFIG_QCOM_TSENS=y
+# Alarme térmico do PMIC via SPMI: existe (Kconfig:13, depends
+# OF+SPMI+IIO; IIO já é =y no gki), select REGMAP_SPMI.
+CONFIG_QCOM_SPMI_TEMP_ALARM=y
+
+# --- Watchdog: pet cedo ou bite em ~13 s (estratégia B) ---
+# WATCHDOG e WATCHDOG_CORE já são =y no gki. QCOM_WDT existe
+# (drivers/watchdog/Kconfig:824, depends ARCH_QCOM||COMPILE_TEST,
+# select WATCHDOG_CORE); o layout do A01 é o KPSS
+# (compatible qcom,kpss-wdt, reg 0x0b017000), sem compatible novo.
+# ATENÇÃO: config + DTS sozinhos NÃO petam — o qcom-wdt da ACK não
+# seta WDOG_HW_RUNNING no probe; o patch mínimo do probe
+# (DEGRAU1-WATCHDOG.md, forma B.1) é pré-requisito, não opcional.
+CONFIG_QCOM_WDT=y
+# Com o patch, o core peta sozinho até userspace abrir /dev/watchdog.
+# Default já é y (Kconfig:50); explícito pra ninguém desligar.
+CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y
+# 0 = infinito: kernel peta pra sempre se o init nunca abrir o device
+# (desejado no bring-up; mascara hang de init de propósito). Apertar
+# depois via cmdline watchdog.open_timeout=60. Default já é 0
+# (Kconfig:61); explícito pelo mesmo motivo.
+CONFIG_WATCHDOG_OPEN_TIMEOUT=0
+# NOWAYOUT desligado: não starta, não peta, não salva do bite; só
+# impede desligar o WDT depois de aberto e atrapalha depurar.
+# CONFIG_WATCHDOG_NOWAYOUT is not set
+# QCOM_SCM fica fora por enquanto (gki o desliga; decisão do degrau
+# Android/restart). Se um dia ligar, QCOM_SCM_DOWNLOAD_MODE_DEFAULT
+# continua desligado: panic cai no fastboot conhecido do ABL, não EDL.
+# CONFIG_QCOM_SCM=y
+
+# --- Consumidores do degrau 2, antecipados (símbolos já existem) ---
+# Não são cola, mas são o marco seguinte (eMMC + USB pra adb) e sem
+# nó DT/clocks do GCC não probam — ligar agora só prova que compilam
+# junto da cola. MMC/MMC_SDHCI/MMC_SDHCI_PLTFM já são =y no gki.
+# MMC_SDHCI_MSM existe (drivers/mmc/host/Kconfig:542, depends
+# ARCH_QCOM||COMPILE_TEST + MMC_SDHCI_PLTFM).
+CONFIG_MMC_SDHCI_MSM=y
+# USB ChipIdea: o nome nesta árvore é USB_CHIPIDEA_MSM (não
+# USB_CI_HDRC), drivers/usb/chipidea/Kconfig:42, default USB_CHIPIDEA.
+# USB_CHIPIDEA (Kconfig:3) depende de USB_EHCI_HCD+USB_GADGET (ambos
+# =y no gki) e seleciona EXTCON+USB_ULPI_BUS+RESET_CONTROLLER.
+# PHY_QCOM_USB_HS existe (drivers/phy/qualcomm/Kconfig:62, depends
+# USB_ULPI_BUS). Se o merge derrubar algum por dependência, é aqui
+# que se olha primeiro (EXTCON=m impediria PHY built-in).
+CONFIG_USB_CHIPIDEA=y
+CONFIG_USB_CHIPIDEA_MSM=y
+# PHY_QCOM_USB_HS (ULPI 8916) fora no degrau 2: femto 28nm
+
+# --- Fora do degrau 1, só registro (não ligar agora) ---
+# ION existe (drivers/staging/android/ion/Kconfig:2) mas reativar é
+# decisão do degrau Android (blob velho abre /dev/ion).
+# CONFIG_ION=y
+# DRM_MSM/WCN36XX existem mas são degraus 3/4 (tela/WiFi), com
+# fragmentos próprios; GPU/display sem GDSC/RPMCC validados é cedo.
+# CONFIG_WCN36XX=y
+# KernelSU built-in só com kernel bootando (degrau 6 do plano).
+# CONFIG_KSU=y
+
+# --- acréscimos da integração (frentes uart/emmc) ---
+CONFIG_SERIAL_MSM=y
+CONFIG_SERIAL_MSM_CONSOLE=y
+CONFIG_MMC=y
+CONFIG_MMC_BLOCK=y
+CONFIG_MMC_SDHCI=y
+CONFIG_MMC_SDHCI_PLTFM=y
+
+# =====================================================================
+# PARTE 3 — degrau 2: boot minimo enxergavel
+# =====================================================================
+# USB gadget/adb: bool sem default, sem eles probe morre "no supported roles"
+CONFIG_USB_CHIPIDEA_UDC=y
+CONFIG_USB_CHIPIDEA_HOST=y
+# PHY femto 28nm (nao ULPI 8916)
+CONFIG_PHY_QCOM_USB_HS_28NM=y
+# CONFIG_PHY_QCOM_USB_HS is not set
+# SPMI filhos
+CONFIG_INPUT_PM8941_PWRKEY=y
+CONFIG_RTC_DRV_PM8XXX=y
+CONFIG_QCOM_SPMI_VADC=y
+CONFIG_QCOM_SPMI_ADC5=y
+CONFIG_NVMEM_SPMI_SDAM=y
+# reboot/poweroff pshold
+CONFIG_POWER_RESET_MSM=y
+# pstore/ramoops (ja =y da gki, reafirmar)
+CONFIG_PSTORE=y
+CONFIG_PSTORE_CONSOLE=y
+CONFIG_PSTORE_PMSG=y
+CONFIG_PSTORE_RAM=y
+CONFIG_LOG_BUF_SHIFT=19
+# PANIC_TIMEOUT=-1 reinicia imediato e sobrescreve ramoops
+CONFIG_PANIC_TIMEOUT=0
+# GENI nao existe no SDM439
+# CONFIG_SERIAL_MSM_GENI_EARLY_CONSOLE is not set
+# IOMMU fora do degrau 2 (eMMC/USB sem iommus no stock)
+# CONFIG_ARM_SMMU is not set
+
+# Parte 4 - degrau 3 display (simplefb fbcon + KMS staging disabled)
+CONFIG_VT=y
+CONFIG_VT_CONSOLE=y
+CONFIG_FB=y
+CONFIG_FB_SIMPLE=y
+CONFIG_FRAMEBUFFER_CONSOLE=y
+CONFIG_LOGO=y
+CONFIG_LOGO_LINUX_CLUT224=y
+CONFIG_FONT_8x16=y
+# FONT_TER16x32 cai por dependencia (degrau3)
+CONFIG_DRM=y
+CONFIG_DRM_FBDEV_EMULATION=y
+CONFIG_DRM_MSM=y
+# CONFIG_DRM_MSM_DSI_28NM_PHY is not set
+# CONFIG_DRM_MSM_DSI_28NM_8960_PHY is not set
+# CONFIG_DRM_MSM_DSI_20NM_PHY is not set
+# CONFIG_DRM_MSM_DSI_14NM_PHY is not set
+# CONFIG_DRM_MSM_DSI_10NM_PHY is not set
+# CONFIG_DRM_MSM_DSI_7NM_PHY is not set
+# CONFIG_DRM_MSM_DP is not set
+# CONFIG_DRM_MSM_HDMI_HDCP is not set
+CONFIG_QCOM_IOMMU=y
+CONFIG_BACKLIGHT_CLASS_DEVICE=y
+CONFIG_BACKLIGHT_PWM=y
+CONFIG_LEDS_CLASS=y
+CONFIG_NEW_LEDS=y
+CONFIG_I2C=y
+CONFIG_I2C_QUP=y
+CONFIG_INPUT_TOUCHSCREEN=y
+CONFIG_TOUCHSCREEN_GOODIX=y
+CONFIG_TOUCHSCREEN_EDT_FT5X06=y
+
+# =====================================================================
+# PARTE 5 — degrau 4: charging/fuel-gauge PMI632 (SMB5 + QGauge)
+# =====================================================================
+# Acréscimo sobre o fragmento do degrau 3 (Partes 1-4 acima, verbatim).
+# Tudo =y monolítico, nada =m. Detalhe e citações: RELATORIO.md ao lado.
+#
+# AVISO DE MERGE — dois símbolos abaixo ainda NÃO existem na ACK 5.10 e
+# nascem com o backport dos drivers: CHARGER_QCOM_SMB2 e
+# BATTERY_QCOM_QG (nomes upstream recomendados; ver RELATORIO.md §1).
+# Rodar o merge antes do port gera aviso do merge_config.sh e os dois
+# caem — esperado, igual MSM_GCC_8917/PINCTRL_MSM8917 no degrau 1.
+# Todos os outros símbolos ativos já existem na árvore (conferido por
+# grep nos Kconfig da ACK; citações no RELATORIO.md).
+
+# --- Power supply core: reafirmação que faltava ---
+# POWER_SUPPLY existe (drivers/power/supply/Kconfig:2, menuconfig bool)
+# e já sai =y no out-degrau3/.config, mas NÃO está no gki_defconfig nem
+# nas Partes 1-4: hoje vem só por select alheio (ex.: DRM). Sem linha
+# explícita, trocar a base derruba charger+gauge em silêncio (os dois
+# moram dentro do "if POWER_SUPPLY"). Linha ativa a partir daqui.
+CONFIG_POWER_SUPPLY=y
+# Debug do core (Kconfig:11, bool): só pra bring-up vigiado, se quiser
+# log verboso de psy; desligado no estado normal.
+# CONFIG_POWER_SUPPLY_DEBUG=y
+
+# --- Charger SMB5 do PMI632: símbolo NOVO (backport qcom_smbx) ---
+# Não existe na ACK: zero ocorrência de CHARGER_QCOM_SMB2/SMB5 e de
+# pmi632 em drivers/power/ (só qcom_smbb.c, PM8941, geração errada).
+# Nome recomendado = upstream CHARGER_QCOM_SMB2 (driver qcom_smbx.c,
+# SMB2+SMB5 num arquivo só, estendido pro PMI632) em vez de nome local
+# CHARGER_QCOM_PMI632_SMB5: mantém o diff contra as séries upstream
+# mínimo. Se a frente do driver pousar com o nome local, trocar SÓ
+# esta linha (mapeamento no RELATORIO.md §1). Kconfig/Makefile novos
+# no RELATORIO.md §3. Depende de SPMI+OF (já =y) e seleciona
+# REGMAP_SPMI (sem prompt, sem linha ativa, regra do degrau 0).
+CONFIG_CHARGER_QCOM_PMI632_SMB5=y
+# CHARGER_QCOM_SMBB existe (Kconfig:571) mas é o SMBB do PM8941:
+# NUNCA ligar pro PMI632, apesar do nome parecido.
+# CONFIG_CHARGER_QCOM_SMBB is not set
+
+# --- Fuel-gauge QGauge do PMI632: símbolo NOVO (backport qcom_qg) ---
+# Não existe na ACK (zero BATTERY_QCOM_QG). Nome recomendado = upstream
+# BATTERY_QCOM_QG (driver qcom_qg.c, cobre PMI632/PM6150) em vez de
+# BATTERY_QCOM_PMI632_QG, mesmo motivo acima. Depende de SPMI+OF+NVMEM
+# +IIO (SDAM pra estado persistido, ADC5 pra batt-therm); todos =y.
+CONFIG_BATTERY_QCOM_PMI632_QG=y
+
+# --- VBUS/OTG: símbolo JÁ existe, falta só o compatible PMI632 ---
+# REGULATOR_QCOM_USB_VBUS existe (drivers/regulator/Kconfig:886,
+# tristate, depends SPMI||COMPILE_TEST; Makefile:101,
+# qcom_usb_vbus-regulator.o) e hoje está "is not set" no
+# out-degrau3/.config. Ressalva: o driver só conhece
+# qcom,pm8150b-vbus-reg (qcom_usb_vbus-regulator.c:83) — ligar aqui
+# compila, mas só proba quando o compatible qcom,pmi632-vbus-reg
+# (bloco DCDC@1100) entrar no backport. Sem VBUS, OTG não sobe e o
+# usb_otg fica sem vbus_otg-supply.
+CONFIG_REGULATOR_QCOM_USB_VBUS=y
+
+# --- SDAM + ADC5: já nas Partes 2/3, reafirmados como pré-requisito ---
+# NVMEM_SPMI_SDAM existe (drivers/nvmem/Kconfig:121, tristate, depends
+# SPMI; Makefile:30, nvmem_qcom-spmi-sdam.o) — atenção ao nome: nesta
+# árvore é NVMEM_SPMI_SDAM, NÃO NVMEM_QCOM_SPMI_SDAM (esse não existe).
+# Mora dentro do "if NVMEM" (Kconfig:2): reafirmar o pai junto.
+# É por ele que o qcom_qg lê/grava o estado persistido (qg-sdam@b100).
+CONFIG_NVMEM=y
+CONFIG_NVMEM_SPMI_SDAM=y
+# QCOM_SPMI_ADC5 existe (drivers/iio/adc/Kconfig:823, tristate, depends
+# SPMI, select REGMAP_SPMI+QCOM_VADC_COMMON; Makefile:76). Já =y na
+# Parte 3; reafirmado porque o QG consome o canal batt-therm dele
+# (falta o canal ADC5_BAT_THERM_100K_PU, que vem com a série do QG).
+# IIO (drivers/iio/Kconfig:6) já =y no gki; reafirmado pelo mesmo motivo.
+CONFIG_IIO=y
+CONFIG_QCOM_SPMI_ADC5=y
+
+# --- Extcon: core já vem por select; misc do PM8941 não serve ---
+# EXTCON já sai =y no out-degrau3/.config (select do USB_CHIPIDEA,
+# Parte 2). Reafirmado porque detecção de cabo/OTG do degrau 4 passa
+# por ele (o charger novo é quem deve prover o extcon, como no
+# downstream: extcon = <&pmi632_charger>).
+CONFIG_EXTCON=y
+# EXTCON_QCOM_SPMI_MISC existe (drivers/extcon/Kconfig:146) mas só
+# conhece qcom,pm8941-misc: não ligar pro PMI632.
+# CONFIG_EXTCON_QCOM_SPMI_MISC is not set
+
+# --- Type-C: existe, mas o A01 é micro-USB (não ligar por padrão) ---
+# TYPEC_QCOM_PMIC existe (drivers/usb/typec/Kconfig:88, tristate,
+# depends ARCH_QCOM||COMPILE_TEST; Makefile:9, qcom-pmic-typec.o) e
+# TYPEC já =y no gki, mas o driver só conhece qcom,pm8150b-usb-typec
+# (qcom-pmic-typec.c:246) e o caminho de carga do A01 é BC1.2/APSD no
+# micro-USB, sem PD. Só descomentar se a frente DTS decidir usar o
+# bloco typec@1500 do PMI632 pra detecção — e aí junto do compatible
+# qcom,pmi632-usb-typec no driver.
+# CONFIG_TYPEC_QCOM_PMIC=y
+
+# --- Thermal: framework já ligado; o degrau 4 só reafirma e amarra ---
+# THERMAL existe (drivers/thermal/Kconfig:6, menuconfig bool) e já
+# =y no gki_defconfig. THERMAL_OF (Kconfig:66, bool, depends OF,
+# default y) é quem parseia thermal-zones/cooling-maps do DT — sem
+# ele, zona da bateria e cooling-map do charger não existem.
+# THERMAL_GOV_STEP_WISE (Kconfig:134) vem pela choice de governor
+# default (Kconfig:98-102); reafirmado porque é o governor que vai
+# aplicar os cooling states do charger. CPU_THERMAL (Kconfig:162,
+# depends THERMAL_OF) já sai =y no out-degrau3/.config.
+CONFIG_THERMAL=y
+CONFIG_THERMAL_OF=y
+CONFIG_THERMAL_GOV_STEP_WISE=y
+CONFIG_CPU_THERMAL=y
+# Sensores já ligados na Parte 2, reafirmados com o porquê térmico:
+# QCOM_SPMI_TEMP_ALARM (drivers/thermal/qcom/Kconfig:13, depends
+# OF+SPMI+IIO, select REGMAP_SPMI) = die-temp do PMI632/PM8953.
+# QCOM_TSENS (Kconfig:2) além de sensor é PORTEIRA de build:
+# drivers/thermal/Makefile:55 só entra em qcom/ se QCOM_TSENS=y —
+# desligar o TSENS derrubaria o temp-alarm do build em silêncio.
+CONFIG_QCOM_TSENS=y
+CONFIG_QCOM_SPMI_TEMP_ALARM=y
+# Teto térmico do charger (reduzir FCC/ICL por temperatura) NÃO tem
+# símbolo próprio: ou o driver novo se registra como cooling device
+# (thermal_of_cooling_device_register) e a zona/cooling-map mora no
+# DTS, ou é código nosso/userspace. Nada a ligar aqui além do acima.
+# GENERIC_ADC_THERMAL existe (drivers/thermal/Kconfig:464, tristate,
+# depends IIO): alternativa pra zona batt-therm via canal IIO do
+# ADC5, se a frente térmica preferir isso ao temp do psy do QG.
+# CONFIG_GENERIC_ADC_THERMAL=y
+
+# Parte 6 - degrau 4 WiFi wcn36xx/pronto-v3
+# Fragmento WiFi (frente W3) — wcn36xx/PRONTO no kernel 5.10 do A01
+# Delta sobre gki_defconfig + fragmentos degrau 0-4 (tudo =y, monolítico).
+# Validado 2026-12-16: merge_config.sh sobre out-degrau3/.config +
+# olddefconfig em /tmp — todos os símbolos abaixo sobrevivem =y.
+# NÃO compila WiFi funcional sozinho: faltam pronto-v3 (backport),
+# DTS do WCNSS/iris e firmware no caminho (ver RELATORIO.md desta pasta).
+#
+# Regra dos sem-prompt: RPMSG, QCOM_MDT_LOADER, QCOM_PIL_INFO,
+# QCOM_RPROC_COMMON, QCOM_SMEM_STATE, QCOM_QMI_HELPERS, QCOM_RPMCC e
+# FW_LOADER (prompt só com EXPERT) NÃO ganham linha — vêm por select.
+# Linha explícita neles só gera aviso do merge_config.sh.
+
+# --- Stack 802.11: cfg80211/nl80211 + mac80211 (já =y no gki, reafirmado) ---
+# MAC80211 select CRYPTO_AES/CCM/GCM/CMAC/LIB_ARC4: CCMP/GCMP cobertos,
+# nenhuma linha de crypto extra é necessária pro WiFi.
+CONFIG_NET=y
+CONFIG_WLAN=y
+CONFIG_WLAN_VENDOR_ATH=y
+CONFIG_CFG80211=y
+CONFIG_MAC80211=y
+CONFIG_RFKILL=y
+
+# --- Driver: depende MAC80211+HAS_DMA e (QCOM_WCNSS_CTRL||=n), (RPMSG||=n).
+# O "|| =n" significa: se CTRL/RPMSG forem =m, o wcn36xx cai pra =m junto.
+# Monolítico =y em tudo é o que mantém o conjunto coerente.
+CONFIG_WCN36XX=y
+# Debug de bring-up (bool, depends WCN36XX); só rende com DEBUG_FS ligado:
+# CONFIG_WCN36XX_DEBUGFS=y
+
+# --- Transporte SMD (não é GLINK, não é QMI): mailbox APCS + SMEM + SMD ---
+CONFIG_MAILBOX=y
+CONFIG_QCOM_APCS_IPC=y
+CONFIG_HWSPINLOCK=y
+CONFIG_HWSPINLOCK_QCOM=y
+CONFIG_QCOM_SMEM=y
+CONFIG_RPMSG_QCOM_SMD=y
+# SMP2P: IRQs ready/fatal/handover/stop-ack do WCNSS.
+# SMSM: smem-states tx-enable/tx-rings-empty do nó wifi.
+CONFIG_QCOM_SMP2P=y
+CONFIG_QCOM_SMSM=y
+
+# --- RPM: power domains CX/MX do pronto-v3 + regulators/clocks via RPM ---
+CONFIG_QCOM_SMD_RPM=y
+CONFIG_QCOM_RPMPD=y
+
+# --- PIL/remoteproc do PRONTO + canal de controle (baixa o NV) + SCM/PAS ---
+# QCOM_WCNSS_PIL select QCOM_MDT_LOADER/QCOM_PIL_INFO/QCOM_RPROC_COMMON/
+# QCOM_SCM; depende RPMSG_QCOM_SMD e (RPMSG_QCOM_GLINK_SMEM||=n) —
+# GLINK_SMEM fica desligado: o transporte do WCNSS aqui é SMD.
+CONFIG_REMOTEPROC=y
+CONFIG_QCOM_WCNSS_PIL=y
+CONFIG_QCOM_WCNSS_CTRL=y
+CONFIG_QCOM_SCM=y
+
+# --- Sysmon + QRTR: OPCIONAL pro WiFi, mas é tudo-ou-nada ---
+# QCOM_SYSMON select QCOM_QMI_HELPERS, e o QMI fala AF_QIPCRTR:
+# SYSMON=y sem QRTR=y faz qmi_handle_init() falhar e o probe do
+# qcom_wcnss morre (IS_ERR(sysmon) -> goto free_rproc).
+# Alternativa mínima: apagar as 3 linhas (stub retorna NULL, WiFi sobe
+# sem shutdown gracioso/SSR). Não ligar SYSMON sozinho.
+CONFIG_QCOM_SYSMON=y
+CONFIG_QRTR=y
+CONFIG_QRTR_SMD=y
+
+# --- Firmware: fallback uevent pro ueventd do Android servir de
+# /vendor/firmware etc. (firmware_directories). Já =y no gki.
+# EXTRA_FIRMWARE fica vazio de propósito: nada de blob embutido na Image.
+CONFIG_FW_LOADER_USER_HELPER=y
+
+# --- Opcional, fora do escopo WiFi: Bluetooth pelo mesmo WCNSS ---
+# depends RPMSG + QCOM_WCNSS_CTRL, select BT_QCA. Ligar só junto da
+# frente BT (HAL/userspace), não no bring-up do WiFi:
+# CONFIG_BT_QCOMSMD=y
+
+# Parte 7 - degrau 3.5 KMS/DSI 12nm (nos disabled ate identidade)
+# Fragmento DELTA do degrau 3.5 — KMS/DRM real (MDP5 + DSI 12nm + painel)
+# Galaxy A01 (SM-A015M, SDM439, Adreno 505), kernel 5.10 monolítico.
+#
+# Base: degrau4/a01q-510-degrau4.fragment (cumulativo, Partes 1-6) +
+# out-degrau4/.config. Este arquivo é SÓ o delta: aplicar DEPOIS do
+# fragmento do degrau 4, nunca sozinho sobre o gki_defconfig.
+# Tudo =y, nada =m. Detalhe símbolo a símbolo: RELATORIO.md ao lado.
+#
+# AVISO DE MERGE — três símbolos abaixo ainda NÃO existem na ACK
+# common-android13-5.10 e nascem com os backports do degrau 3.5:
+#   DRM_MSM_DSI_12NM_PHY   (PHY/PLL DSI 12nm do SDM439)
+#   DRM_PANEL_SAMSUNG_A01Q (painel data-driven; nome já proposto em
+#                           degrau3/staging/panel-driver.md)
+#   PWM_QCOM_LPG           (PWM LPG do PM8953, backlight)
+# Rodar o merge antes dos backports gera aviso do merge_config.sh
+# ("Value requested ... not in final .config") e os três caem —
+# esperado, igual MSM_GCC_8917/PINCTRL_MSM8917 no degrau 1 e
+# CHARGER/BATTERY do PMI632 no degrau 4. Se uma frente pousar com
+# outro nome, trocar SÓ a linha correspondente (mapa no RELATORIO.md).
+# Todos os outros símbolos ativos já existem na árvore (conferido).
+#
+# Regra dos sem-prompt (degrau 0): DRM_KMS_HELPER, DRM_KMS_FB_HELPER,
+# DRM_PANEL, DRM_MIPI_DSI, DRM_BRIDGE, DRM_PANEL_BRIDGE,
+# VIDEOMODE_HELPERS, IOMMU_API, IOMMU_IO_PGTABLE(_LPAE),
+# QCOM_COMMAND_DB, SYNC_FILE e PM_OPP vêm por select/def_bool e NÃO
+# ganham linha ativa aqui. MDP5 e Adreno a5xx também não têm símbolo
+# próprio: entram incondicionais no msm-y do Makefile do DRM_MSM.
+
+# --- Núcleo DRM/KMS: já =y no degrau 4, reafirmado como contrato ---
+# DRM é menuconfig (drivers/gpu/drm/Kconfig:8). DRM_MSM (msm/Kconfig:3,
+# tristate, depends DRM + ARCH_QCOM + IOMMU_SUPPORT + OF + COMMON_CLK +
+# (QCOM_OCMEM||=n); select DRM_KMS_HELPER/DRM_PANEL/QCOM_SCM/
+# QCOM_COMMAND_DB/SYNC_FILE/PM_OPP) compila MDP4+MDP5+DPU+Adreno
+# a2xx-a6xx num objeto só — não há como ligar "só MDP5" por config.
+CONFIG_DRM=y
+CONFIG_DRM_MSM=y
+# DSI e PLL são bool default y (msm/Kconfig:70/80): no degrau 4 só
+# saíam =y por default. Explícito aqui porque o degrau 3.5 DEPENDE
+# deles — se alguém desligar o DSI pra depurar, o delta religa.
+# DRM_MSM_DSI select DRM_PANEL+DRM_MIPI_DSI (sem linha própria).
+CONFIG_DRM_MSM_DSI=y
+CONFIG_DRM_MSM_DSI_PLL=y
+# FBDEV_EMULATION (drm/Kconfig:116, bool default y, select
+# DRM_KMS_HELPER+DRM_KMS_FB_HELPER) é a ponte KMS->fbcon: sem ele,
+# KMS sobe mas console=tty0 não ganha fbdev do MDP5.
+CONFIG_DRM_FBDEV_EMULATION=y
+
+# --- PHY DSI: o SDM439 é 12nm — símbolo NOVO, os outros ficam fora ---
+# NOVO: não existe PHY/PLL 12nm na ACK (dsi_phy.c só conhece
+# 28nm-hpm/-lp, 20nm, 28nm-8960, 14nm, 10nm, 7nm). Nome no molde dos
+# irmãos (DRM_MSM_DSI_<n>NM_PHY, bool, depends DRM_MSM_DSI); o
+# backport deve registrar qcom,dsi-phy-12nm e o PLL 12nm sob ele
+# (ou símbolo de PLL separado — aí somar a linha, ver RELATORIO.md).
+CONFIG_DRM_MSM_DSI_12NM_PHY=y
+# Os PHYs existentes têm default y (msm/Kconfig:86-131) e o degrau 4
+# já os desliga; repetir aqui blinda o delta contra rebuild do
+# fragmento cumulativo esquecendo a Parte 4. Nenhum deles é o PHY
+# do A01: ligar o 28nm "pra ver se proba" é hardware errado.
+# CONFIG_DRM_MSM_DSI_28NM_PHY is not set
+# CONFIG_DRM_MSM_DSI_28NM_8960_PHY is not set
+# CONFIG_DRM_MSM_DSI_20NM_PHY is not set
+# CONFIG_DRM_MSM_DSI_14NM_PHY is not set
+# CONFIG_DRM_MSM_DSI_10NM_PHY is not set
+# CONFIG_DRM_MSM_DSI_7NM_PHY is not set
+# DP e HDMI_HDCP também são default y (msm/Kconfig:52/60) e o A01
+# não tem nenhum dos dois: fora, como no degrau 4.
+# CONFIG_DRM_MSM_DP is not set
+# CONFIG_DRM_MSM_HDMI_HDCP is not set
+# OCMEM: DRM_MSM aceita QCOM_OCMEM=n; o SDM439 não usa OCMEM pro
+# display/GPU aqui e ligar puxaria QCOM_SCM por select à toa.
+# CONFIG_QCOM_OCMEM is not set
+
+# --- Painel: driver NOVO data-driven (identidade ainda desconhecida) ---
+# NOVO: nenhum panel-* da ACK serve (17 candidatos no DTBO, unidade
+# SM-A015M não identificada; ver RELATORIO.md). Nome herdado do
+# staging do degrau 3. Kconfig esperado: tristate, depends OF +
+# DRM_MIPI_DSI + BACKLIGHT_CLASS_DEVICE, no molde dos panel-*.
+CONFIG_DRM_PANEL_SAMSUNG_A01Q=y
+# panel-simple NÃO substitui: painel DSI precisa de sequência DCS de
+# init, que o simple não faz. Desligado pra ninguém "resolver" o
+# probe ligando ele e achando que a tela preta é bug do MDP5.
+# CONFIG_DRM_PANEL_SIMPLE is not set
+
+# --- IOMMU/SMMU: é o QCOM_IOMMU (v1), NÃO o ARM_SMMU ---
+# IOMMU_SUPPORT é menuconfig (drivers/iommu/Kconfig:44) e é
+# dependência dura do DRM_MSM. QCOM_IOMMU (Kconfig:405, bool,
+# depends ARCH_QCOM + QCOM_SCM=y; select IOMMU_API+
+# IOMMU_IO_PGTABLE_LPAE) é quem proba o apps_iommu@1e20000 com o
+# contexto do MDP. Já =y no degrau 4; reafirmado porque sem ele o
+# DRM_MSM nem entra na config.
+CONFIG_IOMMU_SUPPORT=y
+CONFIG_QCOM_IOMMU=y
+# ARM_SMMU/ARM_SMMU_V3 (Kconfig:278) são o SMMU de SoCs mais novos
+# (SDM845+): não há nó compatível no A01. Ligar não ajuda e mascara
+# diagnóstico ("IOMMU ligado" sem probar nada). Fora, explícito.
+# CONFIG_ARM_SMMU is not set
+# CONFIG_ARM_SMMU_V3 is not set
+
+# --- Backlight: PWM LPG do PM8953, sem WLED ---
+# Cadeia: PWM (menuconfig, drivers/pwm/Kconfig:2) -> driver LPG
+# (NOVO) -> BACKLIGHT_PWM (backlight/Kconfig:244, tristate, depends
+# PWM) -> BACKLIGHT_CLASS_DEVICE (Kconfig:143). Os três existentes
+# já =y no degrau 4; reafirmados porque são o caminho do brilho.
+CONFIG_PWM=y
+CONFIG_BACKLIGHT_CLASS_DEVICE=y
+CONFIG_BACKLIGHT_PWM=y
+# NOVO: não há pwm-qcom-lpg nem símbolo LPG na ACK (zero ocorrência
+# em drivers/pwm e drivers/leds). Nome proposto no padrão
+# PWM_<vendor>_<bloco>. Sem ele, BACKLIGHT_PWM compila mas o nó
+# pwms@bc00 não proba e o backlight fica fixo/sem controle.
+CONFIG_PWM_QTI_LPG=y
+# LEDS: já =y no degrau 4 (NEW_LEDS menuconfig leds/Kconfig:9,
+# LEDS_CLASS Kconfig:17). Reafirmado só como rede: se a frente do
+# LPG pousar o driver em drivers/leds (leds-qcom-lpg) em vez de
+# drivers/pwm, a classe já está viva e troca-se a linha acima.
+CONFIG_NEW_LEDS=y
+CONFIG_LEDS_CLASS=y
+# WLED NÃO é o backlight do A01 (é PWM LPG, período 100µs). O driver
+# existe (backlight/Kconfig:285) mas só conhece pm8941/pmi8998/
+# pm660l/pm8150l-wled: ligar não proba nada no PMI632/PM8953.
+# CONFIG_BACKLIGHT_QCOM_WLED is not set
+
+# --- Bias do painel (LCDB lab/ibb): símbolo existe, compatible não ---
+# REGULATOR_QCOM_LABIBB existe (regulator/Kconfig:1282, tristate,
+# depends SPMI||COMPILE_TEST) mas o driver só conhece
+# qcom,pmi8998-lab-ibb — o nó do A01 é qcom,qpnp-lcdb-regulator
+# (PMI632, faixa 4.6-6.0V, setpoint desconhecido). Ligar agora:
+# compila, não proba, e deixa o delta pronto pra quando a frente do
+# LCDB somar o compatible/dados do PMI632 neste driver (ou criar
+# símbolo próprio — aí trocar esta linha; ver RELATORIO.md).
+CONFIG_REGULATOR_QPNP_LCDB=y
+# CONFIG_REGULATOR_QCOM_LABIBB is not set
+
+# --- Console/fbcon: manter o simplefb como fallback até o KMS provar ---
+# VT/VT_CONSOLE/FB/FB_SIMPLE/FRAMEBUFFER_CONSOLE/FONT_8x16 já =y no
+# degrau 4. Manter FB_SIMPLE ligado de propósito: config não é DTS —
+# quem aposenta o simple-framebuffer é o nó no DTS, depois que o
+# KMS acender na unidade. Desligar aqui antes disso tira o único
+# fbcon que o degrau 3 tem chance de mostrar.
+CONFIG_VT=y
+CONFIG_VT_CONSOLE=y
+CONFIG_FB=y
+CONFIG_FB_SIMPLE=y
+CONFIG_FRAMEBUFFER_CONSOLE=y
+CONFIG_FONT_8x16=y
+
+# --- Fora do delta, só registro (não ligar agora) ---
+# Debug de bring-up KMS, se a integração quiser: DEBUG_FS hoje é n
+# (DRM_MSM_GPU_STATE já sai =y via DEV_COREDUMP). Ligar abre
+# /sys/kernel/debug/dri — útil, mas é decisão de superfície, não
+# requisito do KMS. REGISTER_LOGGING idem (msm/Kconfig:31).
+# CONFIG_DEBUG_FS=y
+# CONFIG_DRM_MSM_REGISTER_LOGGING=y
+# ION/udmabuf/dmabuf-heaps: fbcon/KMS software não precisa; é frente
+# Android/userspace (degrau seguinte), não do 3.5.
+# CONFIG_ION=y
+# CONFIG_UDMABUF=y
+# CONFIG_DMABUF_HEAPS_SYSTEM=y
+
+# Parte 8 - degrau 5 Android userspace (ION legado shim + config)
+# Fragmento DELTA do degrau 5 — config Android/userspace
+# Galaxy A01 (SM-A015M, SDM439, 2 GB RAM), kernel 5.10 monolítico.
+#
+# Base: degrau3.5/a01q-510-degrau3.5.fragment (cumulativo, Partes 1-7)
+# + out-degrau3.5/.config. Este arquivo é SÓ o delta: aplicar DEPOIS do
+# fragmento do degrau 3.5, nunca sozinho sobre o gki_defconfig.
+# Tudo =y, nada =m (única exceção: a string dos devices do binder,
+# reafirmada no valor que já está no .config). Detalhe símbolo a
+# símbolo, com o estado atual de cada um: RELATORIO.md ao lado.
+#
+# NENHUM símbolo ativo abaixo é novo na ACK common-android13-5.10:
+# todos existem e foram conferidos nos Kconfig da árvore (citações no
+# RELATORIO.md). Diferente dos degraus 1/3.5/4, aqui não há aviso de
+# merge esperado por símbolo inexistente — se o merge_config.sh
+# reclamar de algum, é dependência quebrada, não "esperado".
+#
+# Regra dos sem-prompt (degrau 0): BPF (init/Kconfig:1442, bool sem
+# prompt, selecionado por BPF_SYSCALL), MEMFD_CREATE (fs/Kconfig:240,
+# def_bool TMPFS||HUGETLBFS), SECCOMP/SECCOMP_FILTER (arch/Kconfig:
+# 517/534, def_bool) e DMA_SHARED_BUFFER/GENERIC_ALLOCATOR (select do
+# ION e do DRM_MSM) NÃO ganham linha ativa. Já estão =y no
+# out-degrau3.5/.config; aparecem só neste comentário.
+#
+# Leitura do delta: linhas marcadas [NOVO] estavam n/ausentes no
+# out-degrau3.5/.config e este delta liga; linhas [reafirma] já estão
+# =y (via gki_defconfig ou fragmento anterior) e entram como contrato,
+# pra troca de base não derrubar o userspace Android em silêncio.
+
+# =====================================================================
+# 1. ION + heaps — /dev/ion pros blobs velhos (ABI v2, ver RELATORIO)
+# =====================================================================
+# [NOVO] ION existe na ACK (drivers/staging/android/ion/Kconfig:2,
+# menuconfig bool, depends HAS_DMA&&MMU — ambos =y; select
+# GENERIC_ALLOCATOR+DMA_SHARED_BUFFER). Hoje está "is not set" no
+# .config: o gki_defconfig nem traz a linha. Ligar cria /dev/ion,
+# MAS na ABI v2 (alloc devolve fd, heap system id 0) — o blob MSM do
+# 4.9 fala ABI legada (handle, system id 25) e NÃO aloca nisto sem o
+# shim da frente ION (DEGRAU-ION.md §2/§5B). Config é pré-requisito,
+# não é a solução sozinha. ION_MSM não existe nesta árvore.
+CONFIG_ION=y
+# [NOVO] Sem heap, /dev/ion nasce vazio: os dois heaps são tristate
+# sem default (ion/heaps/Kconfig:2/9). SYSTEM é o heap que importa
+# (gralloc/câmera/display do SDM439; id legado 25 -> id 0 na v2).
+CONFIG_ION_SYSTEM_HEAP=y
+# [NOVO] CMA: depends ION&&DMA_CMA (DMA_CMA já =y). Cada área CMA do
+# DTS vira um heap DMA (ids 1-8, nome = nome da área): é assim que
+# secure_mem/qseecom_mem/qseecom_ta_mem apareceriam, SEM semântica
+# secure — alocação sim, garantia CP/Widevine não (DEGRAU-ION.md §3).
+CONFIG_ION_CMA_HEAP=y
+
+# =====================================================================
+# 2. DMA-BUF heaps — /dev/dma_heap/* pro userspace novo
+# =====================================================================
+# [reafirma] Framework já =y no gki_defconfig:537-540, mas os heaps
+# em si eram módulo vendor no GKI e ficaram de fora: hoje
+# DMABUF_HEAPS=y com SYSTEM/CMA "is not set" = nenhum
+# /dev/dma_heap/system. DEFERRED_FREE+PAGE_POOL são dependência dura
+# do heap system (drivers/dma-buf/heaps/Kconfig:11).
+CONFIG_DMABUF_HEAPS=y
+CONFIG_DMABUF_HEAPS_DEFERRED_FREE=y
+CONFIG_DMABUF_HEAPS_PAGE_POOL=y
+# [NOVO] system + system-uncached (libdmabufheap/minigbm/Mesa).
+CONFIG_DMABUF_HEAPS_SYSTEM=y
+# [NOVO] Um heap cma por área CMA (depends DMABUF_HEAPS&&DMA_CMA).
+# ION e dma-heap coexistem: devices e cores separados, sem conflito.
+# CONFIG_DMABUF_HEAPS_CMA is not set
+# [NOVO] udmabuf: memfd -> dma-buf (drivers/dma-buf/Kconfig:33, bool,
+# depends DMA_SHARED_BUFFER + MEMFD_CREATE||COMPILE_TEST; ambos =y).
+# Hoje n. Userspace gráfico novo e emulação usam; custo ~zero.
+CONFIG_UDMABUF=y
+
+# =====================================================================
+# 3. ASHMEM/memfd/shmem — já resolvido, só contrato
+# =====================================================================
+# [reafirma] ASHMEM já =y (gki_defconfig:544; staging/android/
+# Kconfig:6, depends SHMEM, dentro de "if ANDROID"). Android novo
+# migrou pra memfd, mas blob/lib antiga ainda abre /dev/ashmem.
+CONFIG_ASHMEM=y
+# [reafirma] SHMEM/TMPFS já =y; MEMFD_CREATE vem por def_bool (sem
+# linha, regra do topo). TMPFS é dependência do BIG_KEYS e do
+# DRM_MSM (select), além de /dev/shm e memfd do userspace.
+CONFIG_SHMEM=y
+CONFIG_TMPFS=y
+# [NOVO] XATTR/ACL no tmpfs: hoje ambos n no .config. O config-v13
+# (4.9 do aparelho) tinha os dois =y e o android-recommended.config:
+# 123 pede TMPFS_POSIX_ACL. Sem XATTR, label SELinux em tmpfs/ramdisk
+# e ACL de /data/media via tmpfs quebram de forma silenciosa.
+# TMPFS_POSIX_ACL select TMPFS_XATTR (fs/Kconfig:172); as duas linhas
+# ficam explícitas pra intenção não depender do select.
+CONFIG_TMPFS_XATTR=y
+CONFIG_TMPFS_POSIX_ACL=y
+
+# =====================================================================
+# 4. Binder + Android — já resolvido, só contrato
+# =====================================================================
+# [reafirma] ANDROID/BINDER_IPC/BINDERFS já =y (drivers/android/
+# Kconfig:4/11/23; BINDERFS já reafirmado na Parte 1 do fragmento).
+# ANDROID é a porteira do ASHMEM e do ION (staging "if ANDROID"):
+# desligar ele derruba os dois sem tocar nas linhas deles.
+CONFIG_ANDROID=y
+CONFIG_ANDROID_BINDER_IPC=y
+CONFIG_ANDROID_BINDERFS=y
+# [reafirma] String, não bool: os três devices que o init/vendor
+# esperam. Já é o default do Kconfig e o valor no .config; explícito
+# porque trocar isto quebra hwbinder/vndbinder sem erro de build.
+CONFIG_ANDROID_BINDER_DEVICES="binder,hwbinder,vndbinder"
+# ANDROID_LOW_MEMORY_KILLER e ANDROID_PARANOID_NETWORK NÃO existem
+# na ACK 5.10 (zero ocorrência nos Kconfig): LMK virou userspace
+# (lmkd + PSI, §7) e o paranoid network morreu. Não inventar linha.
+
+# =====================================================================
+# 5. SELinux — já resolvido, com um aviso de bring-up
+# =====================================================================
+# [reafirma] Já =y e default (gki_defconfig:667; security/selinux/
+# Kconfig:2, depends SECURITY_NETWORK&&AUDIT&&NET&&INET, todos =y).
+# DEFAULT_SECURITY_SELINUX é membro de choice com prompt condicional
+# (security/Kconfig:285): sem linha ativa, vem pela choice; o estado
+# no .config já é =y. Idem SECURITY/SECURITY_NETWORK/AUDIT.
+CONFIG_SECURITY_SELINUX=y
+# [reafirma] DEVELOP já =y (default y, Kconfig:50): é o que permite
+# selinux=permissive/setenforce 0 no bring-up. Manter no degrau 5;
+# desligar é decisão de endurecimento posterior, junto do policy —
+# sem ele, policy velho do vendor + kernel novo = boot travado sem
+# válvula de escape. SECURITY_SELINUX_BOOTPARAM/DISABLE seguem n.
+CONFIG_SECURITY_SELINUX_DEVELOP=y
+
+# =====================================================================
+# 6. Filesystems do Android — já resolvido, só contrato
+# =====================================================================
+# [reafirma] F2FS/EXT4 já =y (gki_defconfig:580-586) com SECURITY/
+# XATTR/ACL e compressão F2FS. /data do A01 e partições vendor/
+# product/system caem num dos dois; FS_ENCRYPTION/FS_VERITY/QUOTA já
+# =y junto (FBE + verity de arquivo + quota do /data).
+CONFIG_F2FS_FS=y
+CONFIG_EXT4_FS=y
+# [reafirma] Overlay já =y (gki_defconfig:597; fs/overlayfs/
+# Kconfig:2). REDIRECT_DIR/INDEX/METACOPY seguem n DE PROPÓSITO:
+# são default de mount option (Kconfig:14/45/110), não capacidade —
+# quem precisa (DSU, overlay do vendor) passa a opção no mount.
+# Ligar INDEX/METACOPY muda formato em disco sem ganho no bring-up.
+CONFIG_OVERLAY_FS=y
+# [reafirma] dm-verity + FEC já =y (gki_defconfig:333-334;
+# drivers/md/Kconfig:529/561). É o AVB das partições dinâmicas/
+# vendor; DM_CRYPT/DM_SNAPSHOT/DM_USER/DM_BOW já =y junto no .config
+# (FBE/metadata encryption, snapshot de OTA, userspace dm).
+CONFIG_DM_VERITY=y
+CONFIG_DM_VERITY_FEC=y
+# [reafirma] Incremental FS já =y (gki_defconfig:598; fs/incfs/
+# Kconfig:1). Sem ele, install incremental/streaming de APK falha.
+CONFIG_INCREMENTAL_FS=y
+# [reafirma] FUSE/EROFS/VFAT/EXFAT já =y no .config (sdcardfs morreu:
+# FUSE é o caminho do /storage; EROFS é imagem de sistema nova;
+# VFAT/EXFAT é o cartão). Sem linha nova aqui além do contrato.
+CONFIG_FUSE_FS=y
+CONFIG_EROFS_FS=y
+# FSCACHE/CACHEFILES seguem n: incfs não precisa deles e o v13
+# também tinha n. AUTOFS/FANOTIFY idem (v13 n, sem consumidor
+# conhecido no userspace do A01). DEVTMPFS segue n: quem monta e
+# rotula /dev é o init/ueventd do Android, e o v13 tinha n também.
+
+# =====================================================================
+# 7. PSI/BPF/cgroups — já resolvido, dois controladores faltando
+# =====================================================================
+# [reafirma] PSI já =y (gki_defconfig:8; init/Kconfig:639) e
+# PSI_DEFAULT_DISABLED n: é o que o lmkd do Android 15/16 lê pra
+# matar processo — sem LMK in-kernel (§4), PSI é o substituto.
+CONFIG_PSI=y
+# [reafirma] eBPF já =y (gki_defconfig:26/38/278/39): BPF_SYSCALL
+# select BPF (sem linha, regra do topo), JIT always-on. É o que o
+# 4.9 não tinha e o bpfloader/netd do userspace novo cobra.
+# BPF_LSM segue n: o LSM aqui é SELinux, sem lista pra somar.
+CONFIG_BPF_SYSCALL=y
+CONFIG_BPF_JIT=y
+CONFIG_BPF_JIT_ALWAYS_ON=y
+# [reafirma] Cgroups já =y (gki_defconfig:18-27): SCHED/FREEZER/
+# CPUACCT/BPF + MEMCG/BLK_CGROUP/CPUSETS no .config. CGROUP_SCHEDTUNE
+# do v13 não existe mais (virou uclamp, já =y); não inventar linha.
+CONFIG_CGROUPS=y
+CONFIG_CGROUP_SCHED=y
+CONFIG_CGROUP_FREEZER=y
+CONFIG_CGROUP_CPUACCT=y
+CONFIG_CGROUP_BPF=y
+CONFIG_MEMCG=y
+CONFIG_BLK_CGROUP=y
+# [NOVO] Device controller: hoje n no .config; o v13 tinha =y e o
+# defconfig arm64 também. É o cgroup v1 que o init usa pra restringir
+# device node por app; sem ele, init loga erro e segue sem a trava.
+CONFIG_CGROUP_DEVICE=y
+# [NOVO] PIDs controller: hoje n; v13 também n, defconfig arm64 =y.
+# Controlador a mais na hierarquia cgroup2, custo ~zero, e é o que
+# limita fork-bomb por app quando o userspace montar pids.
+CONFIG_CGROUP_PIDS=y
+
+# =====================================================================
+# 8. Namespaces — metade ligada, metade faltando
+# =====================================================================
+# [reafirma] NAMESPACES/UTS_NS/NET_NS já =y (gki_defconfig:27;
+# init/Kconfig:1166/1178/1223). Mount namespace não tem símbolo
+# (sempre presente com NAMESPACES) e é o do sandbox de app/APEX.
+CONFIG_NAMESPACES=y
+CONFIG_UTS_NS=y
+CONFIG_NET_NS=y
+# [NOVO] IPC_NS nem aparece no .config: depends (SYSVIPC||
+# POSIX_MQUEUE) (init/Kconfig:1193) e os dois estão n. O v13 tinha
+# SYSVIPC=y, mas o android-base.config:9 manda SYSVIPC desligado;
+# POSIX_MQUEUE destrava o IPC_NS sem reabrir SysV. IPC_NS é o que
+# permite binderfs por instância e isolamento de IPC.
+CONFIG_POSIX_MQUEUE=y
+CONFIG_IPC_NS=y
+# [NOVO] USER_NS hoje n (default n, init/Kconfig:1201); o v13 tinha
+# =y. Userspace novo (sandbox, proot/container no Termux) usa; o
+# custo é superfície de ataque maior — aceito no bring-up, revisar
+# junto do endurecimento do SELinux (§5).
+CONFIG_USER_NS=y
+# [NOVO] PID_NS hoje n porque o gki_defconfig:28 desliga explícito,
+# contra o default y do Kconfig (init/Kconfig:1215); o v13 tinha =y.
+# Religar alinha com o aparelho e com container; se o init/binder
+# estranhar no primeiro boot Android, esta é a primeira linha a
+# comentar de volta (isolada, sem dependente neste delta).
+CONFIG_PID_NS=y
+
+# =====================================================================
+# 9. Seccomp — já resolvido, sem linha (def_bool)
+# =====================================================================
+# SECCOMP/SECCOMP_FILTER já =y no .config via def_bool
+# (arch/Kconfig:517/534, depends HAVE_ARCH_SECCOMP[_FILTER], ambos
+# =y). Linha ativa aqui só geraria ruído de merge; o filtro é o que
+# o zygote aplica em app. Registro neste comentário e no RELATORIO.
+
+# =====================================================================
+# 10. GPU MSM + fences — já resolvido, SW_SYNC é o buraco
+# =====================================================================
+# [reafirma] DRM_MSM já =y (Parte 4/7 do fragmento; drivers/gpu/drm/
+# msm/Kconfig:3). Não há símbolo separado pra Adreno a5xx/MDP5:
+# entram incondicionais no msm-y. KGSL não existe na ACK — GPU aqui
+# é freedreno/DRM, não o /dev/kgsl do blob; isso é frente de HAL,
+# não de config. DRM_MSM_GPU_SUDO segue n (debug, depends EXPERT).
+CONFIG_DRM_MSM=y
+# [reafirma] SYNC_FILE já =y, selecionado pelo DRM_MSM (Kconfig do
+# msm) e com prompt próprio (drivers/dma-buf/Kconfig:4): fence fd
+# entre GPU/display/userspace. Explícito como contrato do gráfico.
+CONFIG_SYNC_FILE=y
+# [NOVO] DEBUG_FS hoje n no .config; o v13 tinha =y. É dependência
+# dura do SW_SYNC (abaixo) e onde moram debug de ION (/sys/kernel/
+# debug/ion), DRM (/sys/kernel/debug/dri) e zram. Superfície nova
+# só pra root; revisar no endurecimento, junto de §5/§8.
+CONFIG_DEBUG_FS=y
+# [NOVO] SW_SYNC: bool, depends SYNC_FILE&&DEBUG_FS (drivers/dma-buf/
+# Kconfig:20), hoje ausente do .config porque DEBUG_FS=n o esconde.
+# O próprio Kconfig avisa: test/debug, uso impróprio pode travar
+# driver via userspace. O v13 tinha n. Entra SÓ pro bring-up (blob/
+# HWC velho que cria fence por software via /sys/kernel/debug/sync)
+# e sai quando o caminho gráfico novo provar que não precisa —
+# primeira linha a apagar no endurecimento.
+CONFIG_SW_SYNC=y
+
+# =====================================================================
+# 11. ZRAM — o swap que o userspace espera e hoje não existe
+# =====================================================================
+# [NOVO] Hoje ZPOOL/ZSMALLOC n e ZRAM nem aparece no .config: sem
+# /dev/zram0, o init não cria o swap comprimido que o fstab/vendor
+# espera num aparelho de 2 GB. O v13 tinha ZRAM+ZSMALLOC =y.
+# ZSMALLOC é dependência dura (drivers/block/zram/Kconfig:2, depends
+# BLOCK&&SYSFS&&ZSMALLOC&&CRYPTO; select CRYPTO_LZO). SWAP e
+# MEMCG_SWAP já =y no .config.
+CONFIG_ZSMALLOC=y
+CONFIG_ZRAM=y
+# [NOVO] Writeback pra backing device (zram/Kconfig, bool, depends
+# ZRAM): capacidade só, sem efeito até o userspace setar backing_dev.
+# Se o fstab do vendor pedir writeback e o símbolo faltar, o init
+# falha ao configurar o zram; com ele, quem não usa nem percebe.
+CONFIG_ZRAM_WRITEBACK=y
+# LRU_GEN (MGLRU) já =y no gki_defconfig:130 mas LRU_GEN_ENABLED n:
+# fica assim de propósito — quem liga é o userspace via
+# /sys/kernel/mm/lru_gen/enabled, e trocar política de reclaim no
+# mesmo passo do bring-up Android mistura duas variáveis. Se o
+# lmkd/userspace não ligar e a memória apertar, é um echo, não um
+# rebuild. KSM segue n (v13 sem uso conhecido; custo de CPU).
+
+# =====================================================================
+# Fora do delta, só registro (não ligar agora)
+# =====================================================================
+# CONFIG_DEVTMPFS=y        # init/ueventd monta /dev; v13 n (§6)
+# CONFIG_USB_FUNCTIONFS=y  # legado; adbd é configfs F_FS, já =y
+# CONFIG_CRYPTO_USER=y     # v13 n; keystore não cobra nesta árvore
+# CONFIG_BIG_KEYS=y        # v13 n; idem ENCRYPTED_KEYS
+# CONFIG_FANOTIFY=y        # v13 n, sem consumidor conhecido
+# CONFIG_AUTOFS_FS=y       # v13 n (AUTOFS4), idem
+# CONFIG_SYSVIPC=y         # android-base manda n; IPC_NS via mqueue
+# CONFIG_NF_TABLES=y       # netd aqui é iptables/BPF; v13 n
+# CONFIG_BPF_LSM=y         # LSM é SELinux (§7)
+# CONFIG_OVERLAY_FS_INDEX=y    # default de mount, não capacidade (§6)
+# CONFIG_OVERLAY_FS_METACOPY=y # idem
+# CONFIG_LRU_GEN_ENABLED=y     # userspace liga via sysfs (§11)
+# CONFIG_BOOTTIME_TRACING=y    # útil se o boot travar sem log;
+#                              # selects BOOT_CONFIG, decisão à parte
+# CONFIG_KSU=y             # KernelSU é degrau 6, com kernel bootando
+
+# Parte 9 - degrau 6 KernelSU-Next v3.4.2 built-in (commit 4c706b59)
+# Manager par: v3.4.2. Rollback 4.9 exige manager v3.2.0.
+CONFIG_KSU=y
+CONFIG_KPROBES=y
+CONFIG_KPROBE_EVENTS=y
+CONFIG_KRETPROBES=y
+CONFIG_EXT4_FS=y
+CONFIG_OVERLAY_FS=y
+# CONFIG_KSU_DEBUG is not set
+
+# Degrau 7: DMABUF_HEAPS_CMA desligado — /dev/dma_heap/ expunha
+# regioes CMA secure/qseecom mapeaveis, contornando o fail-closed
+# do shim ION legado. SYSTEM heap continua.
