@@ -85,3 +85,14 @@ resultado se canário passou.
 Identidade, canário, backup novo, medidor, ramoops real,
 simplefb no ABL, charging/APSD, WiFi, KSU/manager.
 Compilar ≠ bootar: 5.10 nunca bootou.
+
+## Ressalvas da revisão extra (degrau 7)
+- DTBO stock: disabled no DTB base não garante disabled após o
+  merge do DTBO pelo ABL. Conferir na identidade/primeiro log se
+  algum path DSI/LCDB/backlight foi habilitado pelo overlay.
+- ION_CMA_HEAP continua ligado (rota pras áreas CMA não-secure;
+  secure/qseecom barrados por nome). Desligar é defesa em
+  profundidade possível, decisão separada se nada usar.
+- KMS/painel NÃO está pronto pra ligar: timings PHY 12nm ausentes,
+  LCDB sem gate de setpoint, probe PHY fail-open. Degrau 7 é
+  simple-framebuffer apenas.
