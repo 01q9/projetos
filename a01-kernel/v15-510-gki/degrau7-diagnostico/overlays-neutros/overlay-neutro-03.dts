@@ -1,0 +1,9 @@
+/dts-v1/;
+
+/* Overlay neutro (no-op) gerado por gerar-dtbo-neutro.py:
+ * mesma raiz do overlay stock homólogo, sem fragmentos,
+ * sem __fixups__/__symbols__. Nao altera a base. */
+/ {
+	model = "SAMSUNG SDM439 QRD MP3";
+	qcom,board-id = <0xb 0xf8>;
+};
