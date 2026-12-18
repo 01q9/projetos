@@ -1,0 +1,2069 @@
+--- degrau7/staging/qcom_pmi632_charger.c.orig	2026-12-18 05:35:19.926209996 +0000
++++ common-android13-5.10/drivers/power/supply/qcom_pmi632_charger.c	2026-12-18 06:08:49.646037986 +0000
+@@ -3,10 +3,13 @@
+  * qcom_pmi632_charger.c — esqueleto enxuto do charger SMB5 do PMI632
+  * para o kernel 5.10 (ACK android13-5.10) do Galaxy A01 (SM-A015M).
+  *
+- * RASCUNHO do degrau 4, frente 04. NAO compilado na arvore comum,
+- * NAO testado em hardware, NAO flashar sem a integracao completa
+- * (DTS + MFD + perfil de bateria stock + teste vigiado com medidor).
+- * Ver RELATORIO.md nesta pasta para decisoes, lacunas e TODOs.
++ * Origem: degrau 4. Degrau 7 (auditoria pre-build): politica
++ * fail-safe de enable — charging desligado no inicio do probe e em
++ * todo erro, so religado no fim com limites aplicados e gates de
++ * presenca/OV/termico (flags de HW, sem limiar inventado) limpos;
++ * bite do watchdog desabilita charging; suspend/shutdown/remove
++ * desligam, resume reclassifica e religa. NAO testado em hardware,
++ * NAO flashar sem perfil stock + teste vigiado com medidor.
+  *
+  * Escopo deliberadamente minimo e conservador:
+  *  - micro-USB / BC1.2 (APSD) apenas; sem USB-PD, sem HVDCP/QC/AFC.
+@@ -104,6 +107,20 @@
+ #define BATTERY_CHARGER_STATUS_2	(CHGR_OFF + 0x07)
+ #define CHARGER_ERROR_BAT_OV_BIT	BIT(1)
+ #define BATTERY_CHARGER_STATUS_5	(CHGR_OFF + 0x0b)
++#define BATTERY_CHARGER_STATUS_7	(CHGR_OFF + 0x0d)
++/* smb5-reg.h downstream: flags termicas de HW (JEITA), sem limiar nosso */
++#define BAT_TEMP_HOT_SOFT_BIT		BIT(5)
++#define BAT_TEMP_COLD_SOFT_BIT		BIT(4)
++#define BAT_TEMP_TOO_HOT_BIT		BIT(3)
++#define BAT_TEMP_TOO_COLD_BIT		BIT(2)
++#define BAT_TEMP_TOO_HOT_AFP_BIT	BIT(1)
++#define BAT_TEMP_TOO_COLD_AFP_BIT	BIT(0)
++#define BAT_TEMP_GATE_MASK		(BAT_TEMP_HOT_SOFT_BIT | \
++					 BAT_TEMP_COLD_SOFT_BIT | \
++					 BAT_TEMP_TOO_HOT_BIT | \
++					 BAT_TEMP_TOO_COLD_BIT | \
++					 BAT_TEMP_TOO_HOT_AFP_BIT | \
++					 BAT_TEMP_TOO_COLD_AFP_BIT)
+ #define ENABLE_TRICKLE_BIT		BIT(2)
+ #define ENABLE_PRE_CHARGING_BIT		BIT(1)
+ #define ENABLE_FULLON_MODE_BIT		BIT(0)
+@@ -140,9 +157,17 @@
+  * 250 mA no downstream) — decidir quem programa, charger ou VBUS.
+  */
+ 
+-/* BATIF */
++/* BATIF (smb5-reg.h downstream, INT_RT_STS) */
++#define VPH_OV_RT_STS_BIT			BIT(7)
++#define BUCK_OC_RT_STS_BIT			BIT(6)
+ #define BAT_TERMINAL_MISSING_RT_STS_BIT		BIT(5)
+ #define BAT_THERM_OR_ID_MISSING_RT_STS_BIT	BIT(4)
++#define BAT_OV_RT_STS_BIT			BIT(2)
++/*
++ * BAT_TEMP_RT_STS_BIT (BIT(0)) nao entra no gate: o downstream nao o
++ * le em nenhum caminho, semantica nao confirmada. O gate termico usa
++ * BATTERY_CHARGER_STATUS_7; a IRQ bat-temp so dispara a reavaliacao.
++ */
+ 
+ /* USBIN */
+ #define APSD_STATUS			(USBIN_OFF + 0x07)
+@@ -214,39 +239,69 @@
+ #define BITE_WDOG_TIMEOUT_MASK		GENMASK(1, 0)
+ /*
+  * Downstream: bark default 64 s (DEFAULT_WD_BARK_TIME; campo =
+- * ilog2(64/16) = 2, shift 2), bite 8 s (BITE_WDOG_TIMEOUT_8S = 3),
+- * bite NAO desabilita charging (bit7 = 0 na escrita mascarada).
+- * Petamos a cada 16 s (bark/4) via delayed work + na IRQ de bark,
+- * igual ao wdog_bark_irq_handler do downstream.
++ * ilog2(64/16) = 2, shift 2), bite 8 s (BITE_WDOG_TIMEOUT_8S = 3).
++ * Divergencia deliberada do degrau 7: bite DESABILITA charging
++ * (bit7 = 1; downstream poe 0 porque tem voters/JEITA/step-chg
++ * supervisionando). Hang sem pet => charging corta no bite; se o
++ * kernel voltar, o wdog_work reavalia os gates e religa.
++ * Petamos a cada 16 s (bark/4) via delayed work + na IRQ de bark.
+  */
+ #define WDOG_BARK_FIELD		(2 << 2)	/* 64 s */
+ #define WDOG_BITE_FIELD		3		/* 8 s */
+ #define WDOG_PET_INTERVAL_MS	16000
+ #define APSD_POLL_MS		500
+ #define APSD_POLL_RETRIES	10
++#define APSD_POLL_SLOW_MS	2000
++/* Base unica valida: os offsets abaixo assumem CHGR em 0x1000. */
++#define PMI632_CHGR_BASE	0x1000
+ 
++/*
++ * Estado todo sob chip->lock (handlers sao threaded, works e psy
++ * callbacks dormem). Excecao: leitura de registrador solta em
++ * get_property tambem toma o lock, pra cache nao rasgar.
++ */
+ struct pmi632_charger {
+ 	struct device *dev;
+ 	struct regmap *regmap;
+-	u32 base;			/* base do CHGR (0x1000) */
+-	struct mutex lock;		/* serializa escrita de limites */
++	u32 base;			/* base do CHGR (0x1000, validada) */
++	struct mutex lock;
+ 	struct power_supply *usb_psy;
+ 	struct power_supply *batt_psy;
+ 	struct regulator *dpdm_reg;	/* opcional, pode ser NULL */
+ 	bool dpdm_enabled;
+-	int fcc_ua;			/* ja clampado */
+-	int fv_uv;			/* ja clampado */
++	int fcc_ua;			/* desejado, ja clampado */
++	int fv_uv;			/* desejado, ja clampado */
+ 	int fcc_cap_ua;			/* teto do perfil DT (pre-identidade 500mA) */
+ 	int fv_cap_uv;			/* teto do perfil DT (pre-identidade 4,20V) */
+ 	int icl_user_cap_ua;		/* teto via psy, clampado */
+-	int icl_apsd_ua;		/* teto pelo tipo BC1.2 */
++	int icl_apsd_ua;		/* teto desejado pelo tipo BC1.2 */
+ 	int icl_applied_ua;		/* o que foi escrito no HW */
+ 	enum power_supply_usb_type usb_type;
+ 	int apsd_retries;
++	bool apsd_pending;
++	bool dead;			/* remove/shutdown/erro de probe */
++	bool suspended;
++	bool probed;			/* probe concluiu: works podem rodar */
++	bool ready;			/* limites+wdog ok: gate pode religar */
++	bool limits_applied;		/* FCC/FV/ICL escritos por ultimo com sucesso */
++	bool wdog_armed;		/* timer do wdog configurado */
++	bool charging_enabled;		/* ultimo estado escrito com sucesso */
++	u32 gate_reasons;		/* ultimo motivo de gate (log em transicao) */
++	int irqs[7];
++	bool irq_wake_enabled[7];
+ 	struct delayed_work wdog_work;
+ 	struct delayed_work apsd_work;
+ };
+ 
++/* Motivos de gate (so pra log/transicao; a decisao e binaria). */
++#define GATE_BAT_MISSING	BIT(0)
++#define GATE_BAT_OV		BIT(1)
++#define GATE_USBIN_OV		BIT(2)
++#define GATE_BAT_TEMP		BIT(3)
++#define GATE_VPH_OV		BIT(4)
++#define GATE_BUCK_OC		BIT(5)
++#define GATE_READ_ERROR		BIT(6)
++
+ /* ------------------------------------------------------------------ */
+ /* Acesso a registradores                                             */
+ /* ------------------------------------------------------------------ */
+@@ -346,18 +401,27 @@
+ 	return max(uv, FV_MIN_UV);
+ }
+ 
+-/* Chamado com chip->lock tomado. */
+-static int pmi632_apply_icl_locked(struct pmi632_charger *chip)
++/*
++ * Chamado com chip->lock tomado. Candidatos explicitos: nenhum cache
++ * (icl_applied, tetos, tipo) muda antes da escrita no HW confirmar.
++ * Falha de escrita derruba limits_applied: o gate nao religa charging
++ * com limite possivelmente herdado do bootloader ate um apply_limits
++ * inteiro passar de novo (wdog_work tenta a cada 16 s).
++ */
++static int pmi632_apply_icl_locked(struct pmi632_charger *chip,
++				   int apsd_ua, int user_cap_ua)
+ {
+-	int icl = min(chip->icl_apsd_ua, chip->icl_user_cap_ua);
++	int icl = pmi632_clamp_icl(chip, min(apsd_ua, user_cap_ua));
+ 	int ret;
+ 
+-	icl = pmi632_clamp_icl(chip, icl);
+ 	ret = pmi632_set_param(chip, USBIN_CURRENT_LIMIT_CFG,
+ 			       ICL_MIN_UA, ICL_STEP_UA, icl);
+-	if (!ret)
+-		chip->icl_applied_ua = icl;
+-	return ret;
++	if (ret) {
++		chip->limits_applied = false;
++		return ret;
++	}
++	chip->icl_applied_ua = icl;
++	return 0;
+ }
+ 
+ static int pmi632_apply_limits_locked(struct pmi632_charger *chip)
+@@ -367,12 +431,121 @@
+ 	ret = pmi632_set_param(chip, CHGR_FAST_CHARGE_CURRENT_CFG,
+ 			       FCC_MIN_UA, FCC_STEP_UA, chip->fcc_ua);
+ 	if (ret)
+-		return ret;
++		goto fail;
+ 	ret = pmi632_set_param(chip, CHGR_FLOAT_VOLTAGE_CFG,
+ 			       FV_MIN_UV, FV_STEP_UV, chip->fv_uv);
+ 	if (ret)
++		goto fail;
++	ret = pmi632_apply_icl_locked(chip, chip->icl_apsd_ua,
++				      chip->icl_user_cap_ua);
++	if (ret)
++		goto fail;
++	chip->limits_applied = true;
++	return 0;
++fail:
++	chip->limits_applied = false;
++	return ret;
++}
++
++/* ------------------------------------------------------------------ */
++/* Enable de charging: unico caminho, sempre com gate                 */
++/* ------------------------------------------------------------------ */
++/* Lock tomado. Escreve sempre (recupera disable feito pelo bite). */
++static int pmi632_charging_set_locked(struct pmi632_charger *chip,
++				      bool enable)
++{
++	int ret;
++
++	ret = pmi632_update(chip, CHARGING_ENABLE_CMD,
++			    CHARGING_ENABLE_CMD_BIT,
++			    enable ? CHARGING_ENABLE_CMD_BIT : 0);
++	if (ret) {
++		dev_err(chip->dev, "charging %s falhou: %d\n",
++			enable ? "enable" : "disable", ret);
++		if (enable)
++			chip->charging_enabled = false;
++		/* disable falhou: assume que segue ligado (pior caso) */
+ 		return ret;
+-	return pmi632_apply_icl_locked(chip);
++	}
++	chip->charging_enabled = enable;
++	return 0;
++}
++
++/*
++ * Gate pre-enable, so flags de HW ja existentes — nenhum limiar
++ * termico/OV inventado. Soft-limit JEITA tambem desliga: nao
++ * programamos JEITA_EN nem compensacao, entao zona soft sem perfil
++ * stock nao carrega; reavalia periodicamente e religa ao sair dela.
++ * Erro de leitura = gate fechado (fail-closed).
++ */
++static u32 pmi632_gate_reasons_locked(struct pmi632_charger *chip)
++{
++	u8 batif, status2, status7, usbin;
++	u32 reasons = 0;
++
++	if (pmi632_read(chip, BATIF_OFF + INT_RT_STS_OFF, &batif) ||
++	    pmi632_read(chip, BATTERY_CHARGER_STATUS_2, &status2) ||
++	    pmi632_read(chip, BATTERY_CHARGER_STATUS_7, &status7) ||
++	    pmi632_read(chip, USBIN_OFF + INT_RT_STS_OFF, &usbin))
++		return GATE_READ_ERROR;
++
++	if (batif & (BAT_TERMINAL_MISSING_RT_STS_BIT |
++		     BAT_THERM_OR_ID_MISSING_RT_STS_BIT))
++		reasons |= GATE_BAT_MISSING;
++	if ((batif & BAT_OV_RT_STS_BIT) ||
++	    (status2 & CHARGER_ERROR_BAT_OV_BIT))
++		reasons |= GATE_BAT_OV;
++	if (usbin & USBIN_OV_RT_STS_BIT)
++		reasons |= GATE_USBIN_OV;
++	if (status7 & BAT_TEMP_GATE_MASK)
++		reasons |= GATE_BAT_TEMP;
++	if (batif & VPH_OV_RT_STS_BIT)
++		reasons |= GATE_VPH_OV;
++	if (batif & BUCK_OC_RT_STS_BIT)
++		reasons |= GATE_BUCK_OC;
++	return reasons;
++}
++
++/*
++ * Lock tomado. Retorna true se o estado escrito mudou (chamador
++ * notifica psy fora do lock). So religa com probed+ready, sem
++ * suspend/dead, limites aplicados e gate limpo; qualquer outro
++ * estado forca disable. E chamado no fim do probe, plugin, APSD,
++ * IRQs de fault, resume e periodicamente pelo wdog_work — fault
++ * (bat-temp/usbin-ov/OV) desliga na IRQ e so religa numa
++ * reclassificacao com flags limpas.
++ */
++static bool pmi632_update_charging_locked(struct pmi632_charger *chip)
++{
++	bool was = chip->charging_enabled;
++	bool want = false;
++	u32 reasons = 0;
++
++	if (!chip->dead && !chip->suspended && chip->probed &&
++	    chip->ready && chip->limits_applied) {
++		reasons = pmi632_gate_reasons_locked(chip);
++		want = !reasons;
++		if (reasons != chip->gate_reasons) {
++			if (reasons)
++				dev_warn(chip->dev,
++					 "gate de charging fechado: motivos=0x%x\n",
++					 reasons);
++			else
++				dev_info(chip->dev,
++					 "gate de charging limpo, religando\n");
++		}
++	}
++	chip->gate_reasons = reasons;
++	pmi632_charging_set_locked(chip, want);
++	return chip->charging_enabled != was;
++}
++
++static void pmi632_notify(struct pmi632_charger *chip)
++{
++	if (chip->usb_psy)
++		power_supply_changed(chip->usb_psy);
++	if (chip->batt_psy)
++		power_supply_changed(chip->batt_psy);
+ }
+ 
+ /* ------------------------------------------------------------------ */
+@@ -384,76 +557,145 @@
+ 			    BARK_BITE_WDOG_PET_BIT);
+ }
+ 
++/*
++ * enable=false desarma o timer (suspend/shutdown/remove: charging
++ * ja desligado, bark nao precisa acordar ninguem). O bit de
++ * bite-desabilita-charging fica setado sempre, inclusive desarmado,
++ * pra nenhum caminho herdar bite permissivo do bootloader.
++ */
++static int pmi632_wdog_config_locked(struct pmi632_charger *chip,
++				     bool enable)
++{
++	int ret;
++
++	ret = pmi632_update(chip, SNARL_BARK_BITE_WD_CFG,
++			    BITE_WDOG_DISABLE_CHARGING_CFG_BIT |
++			    BARK_WDOG_TIMEOUT_MASK | BITE_WDOG_TIMEOUT_MASK,
++			    BITE_WDOG_DISABLE_CHARGING_CFG_BIT |
++			    WDOG_BARK_FIELD | WDOG_BITE_FIELD);
++	if (ret)
++		return ret;
++
++	ret = pmi632_update(chip, WD_CFG,
++			    WATCHDOG_TRIGGER_AFP_EN_BIT |
++			    WDOG_TIMER_EN_ON_PLUGIN_BIT |
++			    BARK_WDOG_INT_EN_BIT,
++			    enable ? (WDOG_TIMER_EN_ON_PLUGIN_BIT |
++				      BARK_WDOG_INT_EN_BIT) : 0);
++	if (ret)
++		return ret;
++	chip->wdog_armed = enable;
++	return 0;
++}
++
++/*
++ * Supervisao periodica (16 s = bark/4), tudo sob lock: pet, retry de
++ * config/limites que falharam, e reavaliacao do gate (religa apos
++ * bite ou fault limpo; desliga se fault novo apareceu sem IRQ).
++ * Nao reagenda se dead/suspended — resume reagenda. O check+schedule
++ * sob o mesmo lock que o teardown usa pra setar dead e o que impede
++ * work orfao apos cancel_delayed_work_sync (UAF).
++ */
+ static void pmi632_wdog_work(struct work_struct *work)
+ {
+ 	struct pmi632_charger *chip = container_of(to_delayed_work(work),
+ 					struct pmi632_charger, wdog_work);
++	bool changed = false;
++	int ret;
+ 
+-	/*
+-	 * O timer so arma no plugin (WDOG_TIMER_EN_ON_PLUGIN), entao
+-	 * sem cabo nao ha o que petar. Com cabo, petar sempre: se o
+-	 * bark disparar, a IRQ peta de novo e o bite (8 s) nao chega.
+-	 * TODO(degrau4): comportamento em suspend — delayed work nao
+-	 * roda suspenso; dependemos da IRQ de bark como wake. Confirmar
+-	 * que usbin-plugin/wdog-bark acordam o SoC no DTS final.
+-	 */
+-	if (pmi632_usb_present(chip)) {
+-		int ret = pmi632_wdog_pet(chip);
++	mutex_lock(&chip->lock);
++	if (chip->dead || chip->suspended || !chip->probed)
++		goto out;
+ 
++	if (!chip->wdog_armed) {
++		ret = pmi632_wdog_config_locked(chip, true);
++		if (ret)
++			dev_warn(chip->dev,
++				 "retry config watchdog falhou: %d\n", ret);
++	}
++	if (!chip->limits_applied) {
++		ret = pmi632_apply_limits_locked(chip);
++		if (ret)
++			dev_warn(chip->dev,
++				 "retry aplicar limites falhou: %d\n", ret);
++	}
++	if (chip->wdog_armed && chip->limits_applied)
++		chip->ready = true;
++
++	if (pmi632_usb_present(chip)) {
++		ret = pmi632_wdog_pet(chip);
+ 		if (ret)
+ 			dev_warn(chip->dev, "pet do watchdog falhou: %d\n",
+ 				 ret);
+ 	}
++	changed = pmi632_update_charging_locked(chip);
+ 	schedule_delayed_work(&chip->wdog_work,
+ 			      msecs_to_jiffies(WDOG_PET_INTERVAL_MS));
+-}
+-
+-static int pmi632_wdog_config(struct pmi632_charger *chip)
+-{
+-	int ret;
+-
+-	/* Bark 64 s, bite 8 s, bite sem desabilitar charging. */
+-	ret = pmi632_update(chip, SNARL_BARK_BITE_WD_CFG,
+-			    BITE_WDOG_DISABLE_CHARGING_CFG_BIT |
+-			    BARK_WDOG_TIMEOUT_MASK | BITE_WDOG_TIMEOUT_MASK,
+-			    WDOG_BARK_FIELD | WDOG_BITE_FIELD);
+-	if (ret)
+-		return ret;
+-
+-	/* Igual ao smblib_configure_wdog(enable=true) do downstream. */
+-	return pmi632_update(chip, WD_CFG,
+-			     WATCHDOG_TRIGGER_AFP_EN_BIT |
+-			     WDOG_TIMER_EN_ON_PLUGIN_BIT |
+-			     BARK_WDOG_INT_EN_BIT,
+-			     WDOG_TIMER_EN_ON_PLUGIN_BIT |
+-			     BARK_WDOG_INT_EN_BIT);
++out:
++	mutex_unlock(&chip->lock);
++	if (changed)
++		pmi632_notify(chip);
+ }
+ 
+ /* ------------------------------------------------------------------ */
+ /* APSD / BC1.2                                                       */
+ /* ------------------------------------------------------------------ */
+ /*
+- * Mapa APSD -> ICL, conservador. O downstream usa DCP 1,8–2,0 A e
++ * Mapa APSD -> ICL, conservador. O downstream usa DCP 1,8-2,0 A e
+  * CDP 1,5 A (smb5-lib.h, hacks HS70) — aqui tudo clampado a 1,0 A.
+- * Float e desconhecido ficam em 500 mA (downstream forca 500 mA no
+- * desconhecido e trata float como 500 mA). Bits QC sao tratados
+- * como DCP comum: HVDCP esta desligado, a tensao fica em 5 V.
++ * Float e desconhecido ficam em 500 mA. Bits QC sao tratados como
++ * DCP comum: HVDCP esta desligado, a tensao fica em 5 V.
++ *
++ * Anti-stale: toda (re)classificacao comeca derrubando o ICL pro
++ * piso SDP e zerando o tipo sob lock; o work so comita
++ * tipo/ICL apos DONE + presenca reconfirmada + escrita no HW ok.
++ * Sem DONE, poll 500 ms x10 e depois 2 s enquanto plugado (nunca
++ * desiste pra um tipo velho; piso seguro enquanto nao classifica).
+  */
+-static void pmi632_apsd_apply(struct pmi632_charger *chip)
++static void pmi632_apsd_work(struct work_struct *work)
+ {
+-	u8 apsd_stat, result;
+-	int icl = PMI632_ICL_SDP_UA;
++	struct pmi632_charger *chip = container_of(to_delayed_work(work),
++					struct pmi632_charger, apsd_work);
+ 	enum power_supply_usb_type type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
++	int icl = PMI632_ICL_SDP_UA;
++	u8 apsd_stat, result;
++	bool changed = false;
++	bool notify = false;
++	int ret;
++
++	mutex_lock(&chip->lock);
++	if (chip->dead || chip->suspended || !chip->apsd_pending)
++		goto out;
+ 
+ 	if (!pmi632_usb_present(chip)) {
+-		type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
+-		goto apply;
++		/* Unplug sem IRQ (ou IRQ atrasada): limpa classificacao. */
++		chip->apsd_pending = false;
++		chip->usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
++		chip->icl_apsd_ua = PMI632_ICL_SDP_UA;
++		ret = pmi632_apply_icl_locked(chip, chip->icl_apsd_ua,
++					      chip->icl_user_cap_ua);
++		if (ret)
++			dev_warn(chip->dev,
++				 "ICL piso no unplug (work) falhou: %d\n", ret);
++		changed = pmi632_update_charging_locked(chip);
++		notify = true;
++		goto out;
+ 	}
++
+ 	if (pmi632_read(chip, APSD_STATUS, &apsd_stat) ||
+-	    pmi632_read(chip, APSD_RESULT_STATUS, &result))
+-		goto apply;
+-	if (!(apsd_stat & APSD_DTC_STATUS_DONE_BIT))
+-		goto apply;	/* ainda detectando: fica em 500 mA */
++	    pmi632_read(chip, APSD_RESULT_STATUS, &result) ||
++	    !(apsd_stat & APSD_DTC_STATUS_DONE_BIT)) {
++		chip->apsd_retries++;
++		if (chip->apsd_retries == APSD_POLL_RETRIES)
++			dev_warn(chip->dev,
++				 "APSD sem DONE apos %d polls; segue em %d uA e poll lento\n",
++				 APSD_POLL_RETRIES, PMI632_ICL_SDP_UA);
++		schedule_delayed_work(&chip->apsd_work,
++			msecs_to_jiffies(chip->apsd_retries <
++					 APSD_POLL_RETRIES ?
++					 APSD_POLL_MS : APSD_POLL_SLOW_MS));
++		goto out;
++	}
+ 
+ 	result &= APSD_RESULT_STATUS_MASK;
+ 	if (result & (DCP_CHARGER_BIT | OCP_CHARGER_BIT)) {
+@@ -474,45 +716,42 @@
+ 		dev_info(chip->dev,
+ 			 "fonte QC detectada; HVDCP desligado, fica em 5 V\n");
+ 
+-apply:
+-	mutex_lock(&chip->lock);
+-	chip->usb_type = type;
+-	chip->icl_apsd_ua = icl;
+-	pmi632_apply_icl_locked(chip);
+-	mutex_unlock(&chip->lock);
+-	dev_info(chip->dev, "APSD: tipo=%d ICL=%d uA\n", type,
+-		 chip->icl_applied_ua);
+-	if (chip->usb_psy)
+-		power_supply_changed(chip->usb_psy);
+-	if (chip->batt_psy)
+-		power_supply_changed(chip->batt_psy);
+-}
+-
+-static void pmi632_apsd_work(struct work_struct *work)
+-{
+-	struct pmi632_charger *chip = container_of(to_delayed_work(work),
+-					struct pmi632_charger, apsd_work);
+-	u8 apsd_stat;
++	/* Cabo pode ter saido entre ler resultado e aplicar. */
++	if (!pmi632_usb_present(chip)) {
++		schedule_delayed_work(&chip->apsd_work, 0);
++		goto out;
++	}
+ 
+-	/*
+-	 * Poll curto apos o plugin/src-change ate o APSD terminar.
+-	 * TODO(degrau4): confirmar se usbin-src-change sozinho basta
+-	 * (downstream trata APSD-done por ele) e aposentar o poll.
+-	 */
+-	if (pmi632_usb_present(chip) &&
+-	    !pmi632_read(chip, APSD_STATUS, &apsd_stat) &&
+-	    !(apsd_stat & APSD_DTC_STATUS_DONE_BIT) &&
+-	    chip->apsd_retries < APSD_POLL_RETRIES) {
+-		chip->apsd_retries++;
++	chip->icl_apsd_ua = icl;
++	ret = pmi632_apply_icl_locked(chip, icl, chip->icl_user_cap_ua);
++	if (ret) {
++		/*
++		 * Escrita falhou: tipo NAO comita, charging desliga
++		 * (limits_applied caiu) e tenta de novo; wdog_work
++		 * tambem reaplica limites.
++		 */
++		dev_warn(chip->dev, "aplicar ICL APSD falhou: %d\n", ret);
++		changed = pmi632_update_charging_locked(chip);
+ 		schedule_delayed_work(&chip->apsd_work,
+ 				      msecs_to_jiffies(APSD_POLL_MS));
+-		return;
++		notify = true;
++		goto out;
+ 	}
++	chip->usb_type = type;
++	chip->apsd_pending = false;
+ 	chip->apsd_retries = 0;
+-	pmi632_apsd_apply(chip);
++	dev_info(chip->dev, "APSD: tipo=%d ICL=%d uA\n", type,
++		 chip->icl_applied_ua);
++	changed = pmi632_update_charging_locked(chip);
++	notify = true;
++out:
++	mutex_unlock(&chip->lock);
++	if (notify || changed)
++		pmi632_notify(chip);
+ }
+ 
+-static int pmi632_dpdm_enable(struct pmi632_charger *chip, bool enable)
++/* Lock tomado. Cache dpdm_enabled so muda apos regulator confirmar. */
++static int pmi632_dpdm_set_locked(struct pmi632_charger *chip, bool enable)
+ {
+ 	int ret = 0;
+ 
+@@ -520,8 +759,6 @@
+ 	 * DPDM e o regulador do PHY USB (downstream: dpdm-supply =
+ 	 * <&qusb_phy>) que alimenta D+/D- para o APSD. Opcional aqui:
+ 	 * sem ele no DT, assumimos que o PHY ja esta alimentado.
+-	 * TODO(degrau4): amarrar com a frente USB/PHY e confirmar se
+-	 * precisa ficar ligado so durante a deteccao.
+ 	 */
+ 	if (!chip->dpdm_reg || chip->dpdm_enabled == enable)
+ 		return 0;
+@@ -531,66 +768,131 @@
+ 		ret = regulator_disable(chip->dpdm_reg);
+ 	if (!ret)
+ 		chip->dpdm_enabled = enable;
++	else
++		dev_warn(chip->dev, "dpdm %s falhou: %d\n",
++			 enable ? "enable" : "disable", ret);
+ 	return ret;
+ }
+ 
+-static void pmi632_plugin_handle(struct pmi632_charger *chip)
++/*
++ * Lock tomado; retorna true se deve notificar psy fora do lock.
++ * Usado por plugin IRQ, resume e fim do probe (probed/ready ainda
++ * falsos no probe: gate mantem charging desligado ate o fim).
++ */
++static bool pmi632_plugin_handle_locked(struct pmi632_charger *chip)
+ {
+-	if (pmi632_usb_present(chip)) {
+-		/* Volta ao piso seguro ate o APSD reclassificar. */
+-		mutex_lock(&chip->lock);
+-		chip->icl_apsd_ua = PMI632_ICL_SDP_UA;
+-		pmi632_apply_icl_locked(chip);
+-		mutex_unlock(&chip->lock);
++	int ret;
+ 
+-		pmi632_dpdm_enable(chip, true);
+-		/* Re-roda o APSD (downstream: smblib_rerun_apsd). */
+-		pmi632_update(chip, CMD_APSD, APSD_RERUN_BIT,
+-			      APSD_RERUN_BIT);
+-		chip->apsd_retries = 0;
+-		schedule_delayed_work(&chip->apsd_work,
+-				      msecs_to_jiffies(APSD_POLL_MS));
+-		pmi632_wdog_pet(chip);
++	if (chip->dead || chip->suspended)
++		return false;
++
++	chip->apsd_retries = 0;
++	chip->usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
++	chip->icl_apsd_ua = PMI632_ICL_SDP_UA;
++
++	if (pmi632_usb_present(chip)) {
++		chip->apsd_pending = true;
++		/* Piso seguro ate o APSD reclassificar esta fonte. */
++		ret = pmi632_apply_icl_locked(chip, chip->icl_apsd_ua,
++					      chip->icl_user_cap_ua);
++		if (ret)
++			dev_warn(chip->dev,
++				 "ICL piso no plugin falhou: %d (charging desliga)\n",
++				 ret);
++		pmi632_dpdm_set_locked(chip, true);
++		ret = pmi632_update(chip, CMD_APSD, APSD_RERUN_BIT,
++				    APSD_RERUN_BIT);
++		if (ret)
++			dev_warn(chip->dev, "rerun APSD falhou: %d\n", ret);
++		mod_delayed_work(system_wq, &chip->apsd_work,
++				 msecs_to_jiffies(APSD_POLL_MS));
++		ret = pmi632_wdog_pet(chip);
++		if (ret)
++			dev_warn(chip->dev, "pet no plugin falhou: %d\n",
++				 ret);
+ 	} else {
+-		cancel_delayed_work(&chip->apsd_work);
+-		pmi632_dpdm_enable(chip, false);
+-		mutex_lock(&chip->lock);
+-		chip->usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
+-		chip->icl_apsd_ua = PMI632_ICL_SDP_UA;
+-		pmi632_apply_icl_locked(chip);
+-		mutex_unlock(&chip->lock);
++		chip->apsd_pending = false;
++		ret = pmi632_apply_icl_locked(chip, chip->icl_apsd_ua,
++					      chip->icl_user_cap_ua);
++		if (ret)
++			dev_warn(chip->dev,
++				 "ICL piso no unplug falhou: %d\n", ret);
++		pmi632_dpdm_set_locked(chip, false);
+ 	}
+-	if (chip->usb_psy)
+-		power_supply_changed(chip->usb_psy);
+-	if (chip->batt_psy)
+-		power_supply_changed(chip->batt_psy);
++	pmi632_update_charging_locked(chip);
++	return true;
+ }
+ 
+ /* ------------------------------------------------------------------ */
+ /* IRQs (nomes do downstream pmi632.dtsi)                             */
+ /* ------------------------------------------------------------------ */
++/*
++ * Todos threaded: tomam chip->lock, checam dead/suspended antes de
++ * agendar work ou escrever HW. Teardown poe dead sob lock, depois
++ * disable_irq (espera handler em voo) e so entao cancela works —
++ * handler nenhum agenda work depois do cancel (UAF).
++ */
+ static irqreturn_t pmi632_plugin_irq(int irq, void *data)
+ {
+-	pmi632_plugin_handle(data);
++	struct pmi632_charger *chip = data;
++	bool notify;
++
++	mutex_lock(&chip->lock);
++	notify = pmi632_plugin_handle_locked(chip);
++	mutex_unlock(&chip->lock);
++	if (notify)
++		pmi632_notify(chip);
+ 	return IRQ_HANDLED;
+ }
+ 
+ static irqreturn_t pmi632_src_change_irq(int irq, void *data)
+ {
+ 	struct pmi632_charger *chip = data;
++	bool notify = false;
++	int ret;
+ 
+-	chip->apsd_retries = 0;
+-	schedule_delayed_work(&chip->apsd_work, 0);
++	/*
++	 * Fonte mudou: classificacao velha nao vale. Derruba pro piso
++	 * e reclassifica ja (src-change tambem sinaliza APSD done no
++	 * downstream; o work le DONE e comita, ou polla).
++	 */
++	mutex_lock(&chip->lock);
++	if (!chip->dead && !chip->suspended &&
++	    pmi632_usb_present(chip)) {
++		chip->apsd_retries = 0;
++		chip->apsd_pending = true;
++		chip->usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
++		chip->icl_apsd_ua = PMI632_ICL_SDP_UA;
++		ret = pmi632_apply_icl_locked(chip, chip->icl_apsd_ua,
++					      chip->icl_user_cap_ua);
++		if (ret)
++			dev_warn(chip->dev,
++				 "ICL piso no src-change falhou: %d\n", ret);
++		mod_delayed_work(system_wq, &chip->apsd_work, 0);
++		pmi632_update_charging_locked(chip);
++		notify = true;
++	}
++	mutex_unlock(&chip->lock);
++	if (notify)
++		pmi632_notify(chip);
+ 	return IRQ_HANDLED;
+ }
+ 
+ static irqreturn_t pmi632_wdog_bark_irq(int irq, void *data)
+ {
+ 	struct pmi632_charger *chip = data;
++	bool changed = false;
+ 
+-	/* Igual ao downstream: bark = peta e segue. */
+-	if (pmi632_wdog_pet(chip))
+-		dev_warn(chip->dev, "pet na IRQ de bark falhou\n");
++	mutex_lock(&chip->lock);
++	if (!chip->dead && !chip->suspended) {
++		/* Bark = pet atrasou; peta e reavalia gate (bite em 8 s). */
++		if (pmi632_wdog_pet(chip))
++			dev_warn(chip->dev, "pet na IRQ de bark falhou\n");
++		changed = pmi632_update_charging_locked(chip);
++	}
++	mutex_unlock(&chip->lock);
++	if (changed)
++		pmi632_notify(chip);
+ 	return IRQ_HANDLED;
+ }
+ 
+@@ -599,14 +901,16 @@
+ 	struct pmi632_charger *chip = data;
+ 
+ 	/*
+-	 * chg-state-change / usbin-ov / usbin-uv / bat-temp: so
+-	 * notifica. TODO(degrau4): workaround USBIN-OV (debounce) e
+-	 * weak-adapter do downstream; teto termico via bat-temp/ADC.
++	 * chg-state-change / usbin-ov / usbin-uv / bat-temp: reavalia o
++	 * gate na hora. usbin-ov e bat-temp com flag ativa desligam
++	 * charging aqui e so religam numa reclassificacao limpa
++	 * (IRQ de retorno, plugin, resume ou wdog_work periodico).
+ 	 */
+-	if (chip->usb_psy)
+-		power_supply_changed(chip->usb_psy);
+-	if (chip->batt_psy)
+-		power_supply_changed(chip->batt_psy);
++	mutex_lock(&chip->lock);
++	if (!chip->dead && !chip->suspended)
++		pmi632_update_charging_locked(chip);
++	mutex_unlock(&chip->lock);
++	pmi632_notify(chip);
+ 	return IRQ_HANDLED;
+ }
+ 
+@@ -617,19 +921,25 @@
+ 	bool wake;
+ };
+ 
++/*
++ * Wake enxuto de proposito: em suspend charging fica DESLIGADO e o
++ * timer do wdog desarmado, entao bark/src-change/chg-state/uv/ov nao
++ * precisam acordar o SoC (downstream acorda porque carrega suspenso).
++ * Plugin acorda pra retomar carga; bat-temp acorda por seguranca
++ * termica mesmo sem carregar. Resume reavalia tudo do zero.
++ */
+ static const struct pmi632_irq pmi632_irqs[] = {
+ 	{ "usbin-plugin",	pmi632_plugin_irq,	true,	true },
+-	{ "wdog-bark",		pmi632_wdog_bark_irq,	true,	true },
+-	{ "usbin-src-change",	pmi632_src_change_irq,	false,	true },
+-	{ "chg-state-change",	pmi632_changed_irq,	false,	true },
++	{ "wdog-bark",		pmi632_wdog_bark_irq,	true,	false },
++	{ "usbin-src-change",	pmi632_src_change_irq,	false,	false },
++	{ "chg-state-change",	pmi632_changed_irq,	false,	false },
+ 	{ "usbin-ov",		pmi632_changed_irq,	false,	false },
+-	{ "usbin-uv",		pmi632_changed_irq,	false,	true },
++	{ "usbin-uv",		pmi632_changed_irq,	false,	false },
+ 	{ "bat-temp",		pmi632_changed_irq,	false,	true },
+ 	/*
+-	 * TODO(degrau4): wdog-snarl (downstream nem handler poe),
+-	 * aicl-done/aicl-fail, usbin-icl-change, bat-ov/bat-low/
+-	 * bat-terminal-missing, typec-or-rid-detect-change (micro-USB
+-	 * state/moisture). Entram quando houver consumidor real.
++	 * TODO: wdog-snarl, aicl-done/aicl-fail, usbin-icl-change,
++	 * bat-ov/bat-low/bat-terminal-missing (gate ja le as flags RT
++	 * periodicamente), typec-or-rid-detect-change (moisture).
+ 	 */
+ };
+ 
+@@ -639,6 +949,7 @@
+ 	unsigned int i;
+ 	int irq, ret;
+ 
++	BUILD_BUG_ON(ARRAY_SIZE(pmi632_irqs) != ARRAY_SIZE(chip->irqs));
+ 	for (i = 0; i < ARRAY_SIZE(pmi632_irqs); i++) {
+ 		irq = platform_get_irq_byname_optional(pdev,
+ 						pmi632_irqs[i].name);
+@@ -659,12 +970,46 @@
+ 				pmi632_irqs[i].name, ret);
+ 			return ret;
+ 		}
+-		if (pmi632_irqs[i].wake)
+-			enable_irq_wake(irq);	/* erro nao e fatal */
++		chip->irqs[i] = irq;
++		if (pmi632_irqs[i].wake) {
++			ret = enable_irq_wake(irq);
++			if (ret)
++				/*
++				 * Nao fatal: suspend desliga charging de
++				 * qualquer jeito; so perde acordar por
++				 * esta IRQ (plugin/bat-temp).
++				 */
++				dev_warn(chip->dev,
++					 "enable_irq_wake %s falhou: %d\n",
++					 pmi632_irqs[i].name, ret);
++			else
++				chip->irq_wake_enabled[i] = true;
++		}
+ 	}
+ 	return 0;
+ }
+ 
++/*
++ * Balanceia wake e impede handler novo/em voo. Chamado com dead ja
++ * setado sob lock (e lock solto aqui: disable_irq espera handler,
++ * que tenta pegar o lock — segurar o lock aqui deadlocka).
++ */
++static void pmi632_teardown_irqs(struct pmi632_charger *chip)
++{
++	unsigned int i;
++
++	for (i = 0; i < ARRAY_SIZE(pmi632_irqs); i++) {
++		if (!chip->irqs[i])
++			continue;
++		disable_irq(chip->irqs[i]);
++		if (chip->irq_wake_enabled[i]) {
++			disable_irq_wake(chip->irqs[i]);
++			chip->irq_wake_enabled[i] = false;
++		}
++		chip->irqs[i] = 0;
++	}
++}
++
+ /* ------------------------------------------------------------------ */
+ /* power_supply "usb"                                                 */
+ /* ------------------------------------------------------------------ */
+@@ -682,34 +1027,43 @@
+ {
+ 	struct pmi632_charger *chip = power_supply_get_drvdata(psy);
+ 	u8 stat;
+-	int ret;
++	int ret = 0;
+ 
++	mutex_lock(&chip->lock);
++	if (chip->dead) {
++		ret = -ENODEV;
++		goto out;
++	}
+ 	switch (psp) {
+ 	case POWER_SUPPLY_PROP_PRESENT:
+ 		val->intval = pmi632_usb_present(chip);
+-		return 0;
++		break;
+ 	case POWER_SUPPLY_PROP_ONLINE:
+ 		/* Downstream: USE_USBIN + fonte valida. */
+ 		ret = pmi632_read(chip, POWER_PATH_STATUS, &stat);
+-		if (ret)
+-			return ret;
+-		val->intval = !!(stat & USE_USBIN_BIT) &&
+-			      !!(stat & VALID_INPUT_POWER_SOURCE_BIT);
+-		return 0;
++		if (!ret)
++			val->intval = !!(stat & USE_USBIN_BIT) &&
++				      !!(stat & VALID_INPUT_POWER_SOURCE_BIT);
++		break;
+ 	case POWER_SUPPLY_PROP_USB_TYPE:
+ 		val->intval = chip->usb_type;
+-		return 0;
++		break;
+ 	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
+ 		val->intval = chip->icl_applied_ua;
+-		return 0;
++		break;
+ 	case POWER_SUPPLY_PROP_CURRENT_MAX:
+ 		/* ICL assentado no DCDC (downstream: icl_stat). */
+-		return pmi632_get_param(chip, ICL_STATUS,
+-					ICL_MIN_UA, ICL_STEP_UA,
+-					&val->intval);
++		ret = pmi632_get_param(chip, ICL_STATUS,
++				       ICL_MIN_UA, ICL_STEP_UA,
++				       &val->intval);
++		break;
+ 	default:
+-		return -EINVAL;
++		ret = -EINVAL;
++		break;
+ 	}
++out:
++	mutex_unlock(&chip->lock);
++	return ret;
+ }
+ 
+ static int pmi632_usb_set_prop(struct power_supply *psy,
+@@ -717,13 +1071,25 @@
+ 			       const union power_supply_propval *val)
+ {
+ 	struct pmi632_charger *chip = power_supply_get_drvdata(psy);
+-	int ret;
++	int candidate, ret;
+ 
+ 	if (psp != POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT)
+ 		return -EINVAL;
+ 	mutex_lock(&chip->lock);
+-	chip->icl_user_cap_ua = pmi632_clamp_icl(chip, val->intval);
+-	ret = pmi632_apply_icl_locked(chip);
++	if (chip->dead) {
++		mutex_unlock(&chip->lock);
++		return -ENODEV;
++	}
++	candidate = pmi632_clamp_icl(chip, val->intval);
++	ret = pmi632_apply_icl_locked(chip, chip->icl_apsd_ua, candidate);
++	if (!ret)
++		chip->icl_user_cap_ua = candidate;
++	/*
++	 * Sucesso: gate reavalia com teto novo. Falha: cache mantem o
++	 * velho, limits_applied caiu e o gate desliga charging ate
++	 * apply_limits passar de novo (wdog_work).
++	 */
++	pmi632_update_charging_locked(chip);
+ 	mutex_unlock(&chip->lock);
+ 	return ret;
+ }
+@@ -758,6 +1124,12 @@
+ /* ------------------------------------------------------------------ */
+ static enum power_supply_property pmi632_batt_props[] = {
+ 	POWER_SUPPLY_PROP_PRESENT,
++	/*
++	 * ONLINE tambem aqui: usb e battery compartilham o of_node do
++	 * charger, entao o supplied_from do QG pode casar com qualquer
++	 * um dos dois; am_i_supplied() precisa funcionar nos dois.
++	 */
++	POWER_SUPPLY_PROP_ONLINE,
+ 	POWER_SUPPLY_PROP_STATUS,
+ 	POWER_SUPPLY_PROP_HEALTH,
+ 	POWER_SUPPLY_PROP_CHARGE_TYPE,
+@@ -817,36 +1189,81 @@
+ 	return 0;
+ }
+ 
++/* Lock tomado. Health so de flags de HW, igual ao downstream. */
++static int pmi632_batt_health_locked(struct pmi632_charger *chip,
++				     int *health)
++{
++	u8 batif, status2, status7;
++	int ret;
++
++	ret = pmi632_read(chip, BATIF_OFF + INT_RT_STS_OFF, &batif);
++	if (ret)
++		return ret;
++	ret = pmi632_read(chip, BATTERY_CHARGER_STATUS_2, &status2);
++	if (ret)
++		return ret;
++	ret = pmi632_read(chip, BATTERY_CHARGER_STATUS_7, &status7);
++	if (ret)
++		return ret;
++
++	if (batif & (BAT_TERMINAL_MISSING_RT_STS_BIT |
++		     BAT_THERM_OR_ID_MISSING_RT_STS_BIT))
++		*health = POWER_SUPPLY_HEALTH_UNKNOWN;
++	else if ((batif & BAT_OV_RT_STS_BIT) ||
++		 (status2 & CHARGER_ERROR_BAT_OV_BIT))
++		*health = POWER_SUPPLY_HEALTH_OVERVOLTAGE;
++	else if (status7 & (BAT_TEMP_TOO_HOT_BIT |
++			    BAT_TEMP_TOO_HOT_AFP_BIT))
++		*health = POWER_SUPPLY_HEALTH_OVERHEAT;
++	else if (status7 & (BAT_TEMP_TOO_COLD_BIT |
++			    BAT_TEMP_TOO_COLD_AFP_BIT))
++		*health = POWER_SUPPLY_HEALTH_COLD;
++	else if (status7 & BAT_TEMP_HOT_SOFT_BIT)
++		*health = POWER_SUPPLY_HEALTH_WARM;
++	else if (status7 & BAT_TEMP_COLD_SOFT_BIT)
++		*health = POWER_SUPPLY_HEALTH_COOL;
++	else
++		*health = POWER_SUPPLY_HEALTH_GOOD;
++	return 0;
++}
++
+ static int pmi632_batt_get_prop(struct power_supply *psy,
+ 				enum power_supply_property psp,
+ 				union power_supply_propval *val)
+ {
+ 	struct pmi632_charger *chip = power_supply_get_drvdata(psy);
+ 	u8 stat;
+-	int ret;
++	int ret = 0;
+ 
++	mutex_lock(&chip->lock);
++	if (chip->dead) {
++		ret = -ENODEV;
++		goto out;
++	}
+ 	switch (psp) {
+ 	case POWER_SUPPLY_PROP_PRESENT:
+ 		ret = pmi632_read(chip, BATIF_OFF + INT_RT_STS_OFF, &stat);
+-		if (ret)
+-			return ret;
+-		val->intval = !(stat & (BAT_THERM_OR_ID_MISSING_RT_STS_BIT |
+-					BAT_TERMINAL_MISSING_RT_STS_BIT));
+-		return 0;
++		if (!ret)
++			val->intval =
++				!(stat & (BAT_THERM_OR_ID_MISSING_RT_STS_BIT |
++					  BAT_TERMINAL_MISSING_RT_STS_BIT));
++		break;
++	case POWER_SUPPLY_PROP_ONLINE:
++		ret = pmi632_read(chip, POWER_PATH_STATUS, &stat);
++		if (!ret)
++			val->intval = !!(stat & USE_USBIN_BIT) &&
++				      !!(stat & VALID_INPUT_POWER_SOURCE_BIT);
++		break;
+ 	case POWER_SUPPLY_PROP_STATUS:
+-		return pmi632_batt_status(chip, &val->intval);
++		ret = pmi632_batt_status(chip, &val->intval);
++		break;
+ 	case POWER_SUPPLY_PROP_HEALTH:
+-		ret = pmi632_read(chip, BATTERY_CHARGER_STATUS_2, &stat);
+-		if (ret)
+-			return ret;
+-		val->intval = (stat & CHARGER_ERROR_BAT_OV_BIT) ?
+-			POWER_SUPPLY_HEALTH_OVERVOLTAGE :
+-			POWER_SUPPLY_HEALTH_GOOD;
+-		return 0;
++		ret = pmi632_batt_health_locked(chip, &val->intval);
++		break;
+ 	case POWER_SUPPLY_PROP_CHARGE_TYPE:
+ 		ret = pmi632_read(chip, BATTERY_CHARGER_STATUS_1, &stat);
+ 		if (ret)
+-			return ret;
++			break;
+ 		switch (stat & BATTERY_CHARGER_STATUS_MASK) {
+ 		case CHG_TRICKLE:
+ 		case CHG_PRE:
+@@ -862,22 +1279,26 @@
+ 			val->intval = POWER_SUPPLY_CHARGE_TYPE_NONE;
+ 			break;
+ 		}
+-		return 0;
++		break;
+ 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
+ 		val->intval = chip->fcc_ua;
+-		return 0;
++		break;
+ 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX:
+ 		val->intval = min(chip->fcc_cap_ua, PMI632_FCC_MAX_UA);
+-		return 0;
++		break;
+ 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE:
+ 		val->intval = chip->fv_uv;
+-		return 0;
++		break;
+ 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE_MAX:
+ 		val->intval = min(chip->fv_cap_uv, PMI632_FV_MAX_UV);
+-		return 0;
++		break;
+ 	default:
+-		return -EINVAL;
++		ret = -EINVAL;
++		break;
+ 	}
++out:
++	mutex_unlock(&chip->lock);
++	return ret;
+ }
+ 
+ static int pmi632_batt_set_prop(struct power_supply *psy,
+@@ -885,24 +1306,38 @@
+ 				const union power_supply_propval *val)
+ {
+ 	struct pmi632_charger *chip = power_supply_get_drvdata(psy);
+-	int ret = 0;
++	int candidate, ret = 0;
+ 
+ 	mutex_lock(&chip->lock);
++	if (chip->dead) {
++		mutex_unlock(&chip->lock);
++		return -ENODEV;
++	}
++	/* Cache so comita depois da escrita confirmar no HW. */
+ 	switch (psp) {
+ 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
+-		chip->fcc_ua = pmi632_clamp_fcc(chip, val->intval);
++		candidate = pmi632_clamp_fcc(chip, val->intval);
+ 		ret = pmi632_set_param(chip, CHGR_FAST_CHARGE_CURRENT_CFG,
+-				       FCC_MIN_UA, FCC_STEP_UA, chip->fcc_ua);
++				       FCC_MIN_UA, FCC_STEP_UA, candidate);
++		if (!ret)
++			chip->fcc_ua = candidate;
+ 		break;
+ 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE:
+-		chip->fv_uv = pmi632_clamp_fv(chip, val->intval);
++		candidate = pmi632_clamp_fv(chip, val->intval);
+ 		ret = pmi632_set_param(chip, CHGR_FLOAT_VOLTAGE_CFG,
+-				       FV_MIN_UV, FV_STEP_UV, chip->fv_uv);
++				       FV_MIN_UV, FV_STEP_UV, candidate);
++		if (!ret)
++			chip->fv_uv = candidate;
+ 		break;
+ 	default:
+ 		ret = -EINVAL;
+ 		break;
+ 	}
++	if (ret && ret != -EINVAL) {
++		/* Limite no HW incerto: gate fecha ate reaplicar tudo. */
++		chip->limits_applied = false;
++		pmi632_update_charging_locked(chip);
++	}
+ 	mutex_unlock(&chip->lock);
+ 	return ret;
+ }
+@@ -981,7 +1416,9 @@
+ 	if (ret)
+ 		return ret;
+ 
+-	ret = pmi632_wdog_config(chip);
++	mutex_lock(&chip->lock);
++	ret = pmi632_wdog_config_locked(chip, true);
++	mutex_unlock(&chip->lock);
+ 	if (ret)
+ 		return ret;
+ 
+@@ -1014,14 +1451,20 @@
+ 			 ret, chip->fcc_ua, chip->fv_uv);
+ 		return;
+ 	}
++	/* So os tetos interessam; tabelas OCV sao do QG. */
++	/* Degrau 7 B1: perfil DT so ABAIXA tetos. Subir cap exige
++	 * identidade confirmada, em mudanca separada — nunca via DT. */
+ 	if (info.constant_charge_current_max_ua > 0)
+-		chip->fcc_cap_ua = min(info.constant_charge_current_max_ua,
+-				       PMI632_FCC_MAX_UA);
++		chip->fcc_cap_ua = min3(chip->fcc_cap_ua,
++					info.constant_charge_current_max_ua,
++					PMI632_FCC_MAX_UA);
+ 	if (info.constant_charge_voltage_max_uv > 0)
+-		chip->fv_cap_uv = min(info.constant_charge_voltage_max_uv,
+-				      PMI632_FV_MAX_UV);
++		chip->fv_cap_uv = min3(chip->fv_cap_uv,
++				       info.constant_charge_voltage_max_uv,
++				       PMI632_FV_MAX_UV);
+ 	chip->fcc_ua = pmi632_clamp_fcc(chip, chip->fcc_cap_ua);
+ 	chip->fv_uv = pmi632_clamp_fv(chip, chip->fv_cap_uv);
++	power_supply_put_battery_info(chip->batt_psy, &info);
+ 	dev_info(chip->dev, "perfil DT: FCC=%d uA FV=%d uV (clampados)\n",
+ 		 chip->fcc_ua, chip->fv_uv);
+ }
+@@ -1029,15 +1472,64 @@
+ /* ------------------------------------------------------------------ */
+ /* Probe / remove / PM                                                */
+ /* ------------------------------------------------------------------ */
++/*
++ * Teardown comum (erro de probe e remove): dead sob lock primeiro
++ * (handlers/works/set_prop param de agendar/escrever), IRQs fora sem
++ * segurar o lock, works cancelados, e so entao HW pro estado seguro
++ * conferindo cada erro. Retorna o primeiro erro de HW.
++ */
++static int pmi632_teardown(struct pmi632_charger *chip)
++{
++	int ret, first = 0;
++
++	mutex_lock(&chip->lock);
++	chip->dead = true;
++	chip->ready = false;
++	chip->apsd_pending = false;
++	mutex_unlock(&chip->lock);
++
++	pmi632_teardown_irqs(chip);
++	cancel_delayed_work_sync(&chip->wdog_work);
++	cancel_delayed_work_sync(&chip->apsd_work);
++
++	mutex_lock(&chip->lock);
++	ret = pmi632_charging_set_locked(chip, false);
++	if (ret && !first)
++		first = ret;
++	if (!ret) {
++		ret = pmi632_wdog_config_locked(chip, false);
++		if (ret && !first)
++			first = ret;
++	} else {
++		/* B2: disable falhou, HW pode seguir carregando: manter
++		 * bite armado (sem pet, corta charging) em vez de
++		 * remover a unica protecao restante. */
++		dev_err(chip->dev,
++			"teardown: disable falhou (%d), bite mantido armado\n",
++			ret);
++	}
++	chip->icl_apsd_ua = PMI632_ICL_SDP_UA;
++	chip->usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
++	ret = pmi632_apply_icl_locked(chip, chip->icl_apsd_ua,
++				      chip->icl_user_cap_ua);
++	if (ret && !first)
++		first = ret;
++	ret = pmi632_dpdm_set_locked(chip, false);
++	if (ret && !first)
++		first = ret;
++	mutex_unlock(&chip->lock);
++	return first;
++}
++
+ static int pmi632_probe(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+ 	struct pmi632_charger *chip;
+ 	struct power_supply_config usb_cfg = { };
+ 	struct power_supply_config batt_cfg = { };
+-	static char *supplied_to[] = { "battery" };
++	static char *supplied_to[] = { "battery", "bms" };
+ 	u32 reg;
+-	int ret;
++	int ret, fcc_ua, fv_uv;
+ 
+ 	chip = devm_kzalloc(dev, sizeof(*chip), GFP_KERNEL);
+ 	if (!chip)
+@@ -1050,6 +1542,10 @@
+ 	chip->icl_user_cap_ua = PMI632_ICL_MAX_UA;
+ 	chip->icl_apsd_ua = PMI632_ICL_SDP_UA;
+ 	chip->icl_applied_ua = PMI632_ICL_SDP_UA;
++	chip->fcc_cap_ua = PMI632_FCC_DEFAULT_UA;
++	chip->fv_cap_uv = PMI632_FV_DEFAULT_UV;
++	chip->fcc_ua = PMI632_FCC_DEFAULT_UA;
++	chip->fv_uv = PMI632_FV_DEFAULT_UV;
+ 	platform_set_drvdata(pdev, chip);
+ 
+ 	/* Padrao dos filhos SPMI da ACK: regmap e do pai MFD. */
+@@ -1058,46 +1554,62 @@
+ 		dev_err(dev, "sem regmap do pai (MFD qcom-spmi-pmic)\n");
+ 		return -ENODEV;
+ 	}
++	/*
++	 * Base validada como o QG valida a dele: sem reg ou base
++	 * diferente de 0x1000, recusa sem escrever nada — escrever
++	 * "disable" num periferico errado e pior que nao bindar.
++	 * DTS atual: reg = <0x1000>.
++	 */
+ 	ret = of_property_read_u32(dev->of_node, "reg", &reg);
+-	if (ret) {
+-		/*
+-		 * TODO(degrau4/DTS): reg = <0x1000 0x700> no no do
+-		 * charger. Sem reg, assume a base downstream do CHGR
+-		 * para o rascunho nao depender da frente de DTS.
+-		 */
+-		dev_warn(dev, "sem reg no DT, assumindo base 0x1000\n");
+-		reg = 0x1000;
++	if (ret || reg != PMI632_CHGR_BASE) {
++		dev_err(dev, "reg invalido (%d, 0x%x), esperado 0x%x\n",
++			ret, ret ? 0 : reg, PMI632_CHGR_BASE);
++		return ret ? ret : -EINVAL;
+ 	}
+ 	chip->base = reg;
+ 
+-	chip->dpdm_reg = devm_regulator_get_optional(dev, "dpdm");
+-	if (IS_ERR(chip->dpdm_reg)) {
+-		ret = PTR_ERR(chip->dpdm_reg);
+-		if (ret == -EPROBE_DEFER)
+-			return ret;
+-		chip->dpdm_reg = NULL;	/* sem DPDM: segue sem */
+-	}
+-
+ 	/*
+-	 * Ordem segura: primeiro clampa o que o bootloader deixou
+-	 * (FCC/ICL no piso, HVDCP off), so depois registra psy,
+-	 * le perfil, programa limites finais e habilita charging.
++	 * Primeira escrita: charging OFF. O bootloader pode ter deixado
++	 * charging ligado com limites dele; nada aqui religa ate o fim
++	 * do probe (probed/ready so no fim, gate reavaliado la).
++	 * Falha aqui nao aborta sozinha: clampa limites e segue — se o
++	 * SPMI estiver morto, os passos seguintes falham e o teardown
++	 * tenta desligar de novo; se for transiente, supervisiona.
+ 	 */
+-	chip->fcc_cap_ua = PMI632_FCC_DEFAULT_UA;
+-	chip->fv_cap_uv = PMI632_FV_DEFAULT_UV;
+-	chip->fcc_ua = PMI632_FCC_DEFAULT_UA;
+-	chip->fv_uv = PMI632_FV_DEFAULT_UV;
+ 	mutex_lock(&chip->lock);
++	ret = pmi632_charging_set_locked(chip, false);
++	if (ret)
++		dev_err(dev,
++			"disable inicial falhou (%d), clampando limites mesmo assim\n",
++			ret);
++	/* Bite-desabilita-charging desde ja, antes de qualquer defer. */
++	ret = pmi632_wdog_config_locked(chip, true);
++	if (ret)
++		dev_err(dev, "config watchdog inicial falhou: %d\n", ret);
+ 	ret = pmi632_apply_limits_locked(chip);
+ 	mutex_unlock(&chip->lock);
+ 	if (ret) {
+ 		dev_err(dev, "falha ao clampar limites iniciais: %d\n", ret);
+-		return ret;
++		goto err_teardown;
+ 	}
+ 	ret = pmi632_hw_init(chip);
+ 	if (ret) {
+ 		dev_err(dev, "hw_init falhou: %d\n", ret);
+-		return ret;
++		goto err_teardown;
++	}
++
++	chip->dpdm_reg = devm_regulator_get_optional(dev, "dpdm");
++	if (IS_ERR(chip->dpdm_reg)) {
++		ret = PTR_ERR(chip->dpdm_reg);
++		chip->dpdm_reg = NULL;
++		if (ret == -EPROBE_DEFER)
++			/*
++			 * Defer com charging desligado, limites no
++			 * piso e bite armado: estado seguro pra
++			 * esperar o PHY. Teardown mantem isso.
++			 */
++			goto err_teardown;
++		/* sem DPDM: segue sem */
+ 	}
+ 
+ 	usb_cfg.drv_data = chip;
+@@ -1106,83 +1618,169 @@
+ 	usb_cfg.num_supplicants = ARRAY_SIZE(supplied_to);
+ 	chip->usb_psy = devm_power_supply_register(dev, &pmi632_usb_desc,
+ 						   &usb_cfg);
+-	if (IS_ERR(chip->usb_psy))
+-		return PTR_ERR(chip->usb_psy);
++	if (IS_ERR(chip->usb_psy)) {
++		ret = PTR_ERR(chip->usb_psy);
++		goto err_teardown;
++	}
+ 
+ 	batt_cfg.drv_data = chip;
+ 	batt_cfg.of_node = dev->of_node;
+ 	chip->batt_psy = devm_power_supply_register(dev, &pmi632_batt_desc,
+ 						    &batt_cfg);
+-	if (IS_ERR(chip->batt_psy))
+-		return PTR_ERR(chip->batt_psy);
++	if (IS_ERR(chip->batt_psy)) {
++		ret = PTR_ERR(chip->batt_psy);
++		goto err_teardown;
++	}
+ 
+-	/* Perfil do DT (so abaixa tetos) e limites finais. */
+-	pmi632_read_battery_info(chip);
++	/*
++	 * Perfil do DT (so abaixa tetos; fix1: 500 mA/4,20 V) e limites.
++	 * Sob lock: psy ja registrado, get_prop le os mesmos caches.
++	 */
+ 	mutex_lock(&chip->lock);
++	pmi632_read_battery_info(chip);
+ 	ret = pmi632_apply_limits_locked(chip);
+ 	mutex_unlock(&chip->lock);
+ 	if (ret)
+-		return ret;
++		goto err_teardown;
+ 
+ 	ret = pmi632_request_irqs(pdev, chip);
+ 	if (ret)
+-		return ret;
+-
+-	/* Habilita charging so com limites ja programados. */
+-	ret = pmi632_update(chip, CHARGING_ENABLE_CMD,
+-			    CHARGING_ENABLE_CMD_BIT,
+-			    CHARGING_ENABLE_CMD_BIT);
+-	if (ret)
+-		return ret;
++		goto err_teardown;
+ 
+-	/* Se bootou plugado, classifica a fonte ja no probe. */
+-	pmi632_plugin_handle(chip);
++	/*
++	 * Fim do probe: classifica fonte se bootou plugado (piso ICL +
++	 * APSD), arma supervisao e so entao o gate pode religar.
++	 */
++	mutex_lock(&chip->lock);
++	chip->probed = true;
++	chip->ready = chip->wdog_armed && chip->limits_applied;
++	pmi632_plugin_handle_locked(chip);
+ 	schedule_delayed_work(&chip->wdog_work,
+ 			      msecs_to_jiffies(WDOG_PET_INTERVAL_MS));
++	ret = chip->charging_enabled;
++	fcc_ua = chip->fcc_ua;
++	fv_uv = chip->fv_uv;
++	mutex_unlock(&chip->lock);
++	pmi632_notify(chip);
+ 
+-	dev_info(dev, "PMI632 SMB5: FCC=%d uA FV=%d uV ICL<=%d uA, BC1.2/5V\n",
+-		 chip->fcc_ua, chip->fv_uv, PMI632_ICL_MAX_UA);
++	dev_info(dev, "PMI632 SMB5: FCC=%d uA FV=%d uV ICL<=%d uA, BC1.2/5V, charging %s\n",
++		 fcc_ua, fv_uv, PMI632_ICL_MAX_UA,
++		 ret ? "ligado (gate limpo)" : "desligado (gate/ready)");
+ 	return 0;
++
++err_teardown:
++	/* Erro de probe nunca deixa charging do bootloader ligado. */
++	if (pmi632_teardown(chip))
++		dev_err(dev, "teardown pos-erro tambem falhou no HW\n");
++	return ret;
+ }
+ 
+ static int pmi632_remove(struct platform_device *pdev)
+ {
+ 	struct pmi632_charger *chip = platform_get_drvdata(pdev);
++	int ret = pmi632_teardown(chip);
++
++	if (ret)
++		dev_err(chip->dev, "remove: estado seguro nao confirmado: %d\n",
++			ret);
++	return ret;
++}
++
++/*
++ * Suspend: charging OFF + wdog desarmado + dpdm off. Nao carrega
++ * suspenso (decisao degrau 7: sem pet/gate rodando, nao carrega).
++ * Falha ao desligar aborta o suspend — sistema acordado supervisiona.
++ */
++static int pmi632_suspend(struct device *dev)
++{
++	struct pmi632_charger *chip = dev_get_drvdata(dev);
++	int ret;
+ 
+-	cancel_delayed_work_sync(&chip->wdog_work);
+-	cancel_delayed_work_sync(&chip->apsd_work);
+-	/*
+-	 * Rascunho conservador: desliga charging e volta o ICL ao
+-	 * piso ao sair, para nao deixar o HW com limite nosso sem
+-	 * ninguem petando o watchdog. TODO(degrau4): decidir se o
+-	 * comportamento final e este ou entregar de volta ao
+-	 * estado do bootloader (APSD forcado, como no downstream).
+-	 */
+-	pmi632_update(chip, CHARGING_ENABLE_CMD,
+-		      CHARGING_ENABLE_CMD_BIT, 0);
+ 	mutex_lock(&chip->lock);
+-	chip->icl_apsd_ua = PMI632_ICL_SDP_UA;
+-	pmi632_apply_icl_locked(chip);
++	if (chip->dead) {
++		mutex_unlock(&chip->lock);
++		return 0;
++	}
++	chip->suspended = true;
++	chip->ready = false;
++	chip->apsd_pending = false;
++	ret = pmi632_charging_set_locked(chip, false);
++	if (ret)
++		goto rollback;
++	ret = pmi632_wdog_config_locked(chip, false);
++	if (ret)
++		goto rollback;
++	pmi632_dpdm_set_locked(chip, false);
+ 	mutex_unlock(&chip->lock);
+-	pmi632_dpdm_enable(chip, false);
+ 	return 0;
++
++rollback:
++	chip->suspended = false;
++	chip->ready = chip->wdog_armed && chip->limits_applied;
++	pmi632_update_charging_locked(chip);
++	mutex_unlock(&chip->lock);
++	dev_err(dev, "suspend abortado, charging supervisionado: %d\n",
++		ret);
++	return ret;
+ }
+ 
++/*
++ * Resume: reaplica limites, rearma wdog, reclassifica a fonte do
++ * piso e so religa pelo gate. Erro aqui nao trava o PM: charging
++ * fica desligado e o wdog_work retenta config/limites/gate.
++ */
+ static int pmi632_resume(struct device *dev)
+ {
+ 	struct pmi632_charger *chip = dev_get_drvdata(dev);
++	bool notify = false;
+ 	int ret;
+ 
+-	/* Reafirma limites e pet apos suspend (estado pode ter mudado). */
+ 	mutex_lock(&chip->lock);
++	if (chip->dead) {
++		mutex_unlock(&chip->lock);
++		return 0;
++	}
++	chip->suspended = false;
+ 	ret = pmi632_apply_limits_locked(chip);
++	if (ret)
++		dev_err(dev, "resume: limites falharam: %d\n", ret);
++	ret = pmi632_wdog_config_locked(chip, true);
++	if (ret)
++		dev_err(dev, "resume: watchdog falhou: %d\n", ret);
++	chip->ready = chip->wdog_armed && chip->limits_applied;
++	notify = pmi632_plugin_handle_locked(chip);
++	mod_delayed_work(system_wq, &chip->wdog_work,
++			 msecs_to_jiffies(WDOG_PET_INTERVAL_MS));
+ 	mutex_unlock(&chip->lock);
+-	if (!ret)
+-		pmi632_plugin_handle(chip);
+-	return ret;
++	if (notify)
++		pmi632_notify(chip);
++	return 0;
+ }
+ 
+-static SIMPLE_DEV_PM_OPS(pmi632_pm_ops, NULL, pmi632_resume);
++static SIMPLE_DEV_PM_OPS(pmi632_pm_ops, pmi632_suspend, pmi632_resume);
++
++/*
++ * Shutdown: mesmo estado seguro do remove, sem disable_irq/cancel
++ * (nao atrasar poweroff); dead impede handler/work de religar.
++ */
++static void pmi632_shutdown(struct platform_device *pdev)
++{
++	struct pmi632_charger *chip = platform_get_drvdata(pdev);
++
++	if (!chip)
++		return;
++	mutex_lock(&chip->lock);
++	chip->dead = true;
++	chip->ready = false;
++	chip->apsd_pending = false;
++	if (!pmi632_charging_set_locked(chip, false))
++		pmi632_wdog_config_locked(chip, false);
++	else
++		dev_err(chip->dev,
++			"shutdown: disable falhou, bite mantido armado\n");
++	pmi632_dpdm_set_locked(chip, false);
++	mutex_unlock(&chip->lock);
++}
+ 
+ static const struct of_device_id pmi632_of_match[] = {
+ 	{ .compatible = "qcom,pmi632-charger" },
+@@ -1198,8 +1796,9 @@
+ 	},
+ 	.probe = pmi632_probe,
+ 	.remove = pmi632_remove,
++	.shutdown = pmi632_shutdown,
+ };
+ module_platform_driver(pmi632_driver);
+ 
+-MODULE_DESCRIPTION("Qualcomm PMI632 SMB5 charger (degrau 4 A01)");
++MODULE_DESCRIPTION("Qualcomm PMI632 SMB5 charger (degrau 7 A01)");
+ MODULE_LICENSE("GPL v2");
+--- degrau7/staging/qcom_pmi632_qg.c.orig	2026-12-18 05:35:19.928490132 +0000
++++ common-android13-5.10/drivers/power/supply/qcom_pmi632_qg.c	2026-12-18 05:36:45.328449710 +0000
+@@ -14,11 +14,18 @@
+  * Nada aqui escreve em registrador de configuração nem em SDAM. As únicas
+  * escritas são as que o próprio downstream faz pra ler: hold do burst-avg
+  * (DATA_CTL2) e limpar o STATUS2 sticky após a leitura.
++ *
++ * Degrau 7: todas as leituras sob mutex (hold/sticky/info não rasgam
++ * entre get_property concorrentes), sticky só limpa depois da leitura
++ * do OCV confirmar, hold preso é retentado, SDAM/IIO defer propagam,
++ * remove marca dead antes de soltar o battery-info.
+  */
+ 
+ #include <linux/bitfield.h>
+ #include <linux/iio/consumer.h>
++#include <linux/limits.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
+ #include <linux/nvmem-consumer.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
+@@ -49,10 +56,15 @@
+ #define QG_V_RAW_TO_UV(raw)	div_u64(194637ULL * (u64)(raw), 1000)
+ #define QG_I_RAW_TO_UA(raw)	div_s64(152588LL * (s64)(raw), 1000)
+ 
++#define PMI632_QG_BASE		0x4800
++
+ struct pmi632_qg {
+ 	struct device *dev;
+ 	struct regmap *regmap;	/* do pai SPMI, como no downstream */
+-	u32 base;		/* 0x4800 no PMI632 (dtsi downstream) */
++	u32 base;		/* 0x4800 no PMI632 (validado no probe) */
++	struct mutex lock;	/* serializa hold/sticky/info/dead */
++	bool dead;
++	bool hold_stuck;	/* clear do burst-avg hold falhou */
+ 	struct power_supply *psy;
+ 	struct power_supply_battery_info *info; /* monitored-battery, pode faltar */
+ 	struct iio_channel *bat_therm;		/* opcional; ver RELATORIO §5 */
+@@ -133,6 +145,20 @@
+ 	if (!present)
+ 		return -ENODATA;
+ 
++	/*
++	 * Hold preso de leitura anterior (clear falhou): tenta soltar
++	 * antes de segurar de novo, senão CURRENT_NOW congela pra
++	 * sempre num valor velho sem ninguém saber.
++	 */
++	if (qg->hold_stuck) {
++		rc = regmap_update_bits(qg->regmap,
++					qg->base + QG_DATA_CTL2_REG,
++					QG_BURST_AVG_HOLD_BIT, 0);
++		if (rc)
++			return rc;
++		qg->hold_stuck = false;
++	}
++
+ 	rc = regmap_update_bits(qg->regmap, qg->base + QG_DATA_CTL2_REG,
+ 				QG_BURST_AVG_HOLD_BIT, QG_BURST_AVG_HOLD_BIT);
+ 	if (rc)
+@@ -140,10 +166,15 @@
+ 	rc = qg_read16(qg, QG_LAST_BURST_AVG_I_DATA0_REG, &raw);
+ 	rc2 = regmap_update_bits(qg->regmap, qg->base + QG_DATA_CTL2_REG,
+ 				 QG_BURST_AVG_HOLD_BIT, 0);
++	if (rc2) {
++		qg->hold_stuck = true;
++		dev_warn(qg->dev, "clear do hold burst-avg falhou: %d\n",
++			 rc2);
++		if (!rc)
++			return rc2;
++	}
+ 	if (rc)
+ 		return rc;
+-	if (rc2)
+-		return rc2;
+ 
+ 	*ua = QG_I_RAW_TO_UA(sign_extend32(raw, 15));
+ 	return 0;
+@@ -159,14 +190,18 @@
+  */
+ static int qg_voltage_ocv(struct pmi632_qg *qg, int *uv)
+ {
++	int present;
+ 	u32 status2;
+ 	u16 raw;
+ 	int rc;
+ 
+-	rc = regmap_read(qg->regmap, qg->base + QG_STATUS2_REG, &status2);
++	rc = qg_present(qg, &present);
+ 	if (rc)
+ 		return rc;
+-	rc = regmap_write(qg->regmap, qg->base + QG_STATUS2_REG, 0);
++	if (!present)
++		return -ENODATA;
++
++	rc = regmap_read(qg->regmap, qg->base + QG_STATUS2_REG, &status2);
+ 	if (rc)
+ 		return rc;
+ 
+@@ -175,9 +210,21 @@
+ 	else
+ 		rc = qg_read16(qg, QG_S7_PON_OCV_V_DATA0_REG, &raw);
+ 	if (rc)
++		/*
++		 * Não limpa o sticky: GOOD_OCV continua valendo pra
++		 * próxima leitura em vez de cair pro PON velho.
++		 * (Mutex garante que nenhum outro leitor limpa no meio;
++		 * bit novo que o HW setar entre read e clear ainda pode
++		 * ser limpo pelo write 0 — semântica do downstream.)
++		 */
+ 		return rc;
+ 	if (!raw)
+ 		return -ENODATA;
++
++	rc = regmap_write(qg->regmap, qg->base + QG_STATUS2_REG, 0);
++	if (rc)
++		/* Dado válido; sticky preso só repete o mesmo OCV. */
++		dev_warn(qg->dev, "clear STATUS2 sticky falhou: %d\n", rc);
+ 	*uv = QG_V_RAW_TO_UV(raw);
+ 	return 0;
+ }
+@@ -237,7 +284,13 @@
+  */
+ static int qg_capacity(struct pmi632_qg *qg, int *soc)
+ {
+-	int ocv_uv, decic, temp_c, rc;
++	int ocv_uv, decic, temp_c, present, rc;
++
++	rc = qg_present(qg, &present);
++	if (rc)
++		return rc;
++	if (!present)
++		return -ENODATA;
+ 
+ 	rc = qg_voltage_ocv(qg, &ocv_uv);
+ 	if (!rc && qg->info) {
+@@ -270,6 +323,11 @@
+ 		return 0;
+ 	}
+ 	rc = power_supply_am_i_supplied(qg->psy);
++	if (rc == -ENODEV) {
++		/* Charger ainda não bindou/foi removido: sem supplier. */
++		*status = POWER_SUPPLY_STATUS_UNKNOWN;
++		return 0;
++	}
+ 	if (rc < 0)
+ 		return rc;
+ 	*status = rc ? POWER_SUPPLY_STATUS_CHARGING
+@@ -295,11 +353,14 @@
+ 		return 0;
+ 	}
+ 	if (qg->info && !qg_temp(qg, &decic)) {
+-		if (qg->info->temp_max && decic / 10 > qg->info->temp_max) {
++		/* temp_min/max ausentes no DT viram INT_MIN/INT_MAX. */
++		if (qg->info->temp_max != INT_MAX &&
++		    decic / 10 > qg->info->temp_max) {
+ 			*health = POWER_SUPPLY_HEALTH_OVERHEAT;
+ 			return 0;
+ 		}
+-		if (qg->info->temp_min && decic / 10 < qg->info->temp_min) {
++		if (qg->info->temp_min != INT_MIN &&
++		    decic / 10 < qg->info->temp_min) {
+ 			*health = POWER_SUPPLY_HEALTH_COLD;
+ 			return 0;
+ 		}
+@@ -313,27 +374,55 @@
+ 			   union power_supply_propval *val)
+ {
+ 	struct pmi632_qg *qg = power_supply_get_drvdata(psy);
++	int rc;
+ 
++	/*
++	 * Mutex em tudo: hold do current, clear sticky do OCV, info e
++	 * dead do remove não podem intercalar entre leitores. Ordem de
++	 * lock QG -> charger (am_i_supplied chama ONLINE do charger);
++	 * o charger nunca chama o QG, sem inversão.
++	 */
++	mutex_lock(&qg->lock);
++	if (qg->dead) {
++		mutex_unlock(&qg->lock);
++		return -ENODEV;
++	}
+ 	switch (psp) {
+ 	case POWER_SUPPLY_PROP_PRESENT:
+-		return qg_present(qg, &val->intval);
++		rc = qg_present(qg, &val->intval);
++		break;
+ 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
+-		return qg_voltage_now(qg, &val->intval);
++		rc = qg_voltage_now(qg, &val->intval);
++		break;
+ 	case POWER_SUPPLY_PROP_CURRENT_NOW:
+-		return qg_current_now(qg, &val->intval);
++		rc = qg_current_now(qg, &val->intval);
++		break;
+ 	case POWER_SUPPLY_PROP_VOLTAGE_OCV:
+-		return qg_voltage_ocv(qg, &val->intval);
++		rc = qg_voltage_ocv(qg, &val->intval);
++		break;
+ 	case POWER_SUPPLY_PROP_CAPACITY:
+-		return qg_capacity(qg, &val->intval);
++		rc = qg_capacity(qg, &val->intval);
++		break;
+ 	case POWER_SUPPLY_PROP_TEMP:
+-		return qg_temp(qg, &val->intval);
++		rc = qg_temp(qg, &val->intval);
++		break;
+ 	case POWER_SUPPLY_PROP_STATUS:
+-		return qg_status(qg, &val->intval);
++		rc = qg_status(qg, &val->intval);
++		break;
+ 	case POWER_SUPPLY_PROP_HEALTH:
+-		return qg_health(qg, &val->intval);
++		rc = qg_health(qg, &val->intval);
++		break;
+ 	default:
+-		return -EINVAL;
++		rc = -EINVAL;
++		break;
+ 	}
++	mutex_unlock(&qg->lock);
++	return rc;
++}
++
++static void qg_external_power_changed(struct power_supply *psy)
++{
++	power_supply_changed(psy);
+ }
+ 
+ static enum power_supply_property qg_props[] = {
+@@ -358,14 +447,14 @@
+ 	.properties = qg_props,
+ 	.num_properties = ARRAY_SIZE(qg_props),
+ 	.get_property = qg_get_property,
+-	/* TODO: external_power_changed -> power_supply_changed() quando
+-	 * houver power-supplies no DTS apontando pro charger. */
++	.external_power_changed = qg_external_power_changed,
+ };
+ 
+ static int pmi632_qg_probe(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+ 	struct power_supply_config cfg = {};
++	struct power_supply_battery_info *info;
+ 	struct pmi632_qg *qg;
+ 	u32 type;
+ 	int rc;
+@@ -374,6 +463,8 @@
+ 	if (!qg)
+ 		return -ENOMEM;
+ 	qg->dev = dev;
++	mutex_init(&qg->lock);
++	platform_set_drvdata(pdev, qg);
+ 
+ 	/* Regmap do pai SPMI-pmic, padrão downstream. Exige a cola SPMI
+ 	 * (mfd criando este filho) já de pé; sem ela, -EPROBE_DEFER. */
+@@ -384,6 +475,11 @@
+ 	rc = of_property_read_u32(dev->of_node, "reg", &qg->base);
+ 	if (rc)
+ 		return rc;
++	if (qg->base != PMI632_QG_BASE) {
++		dev_err(dev, "reg %#x != base QG %#x\n",
++			qg->base, PMI632_QG_BASE);
++		return -EINVAL;
++	}
+ 
+ 	/* Identidade: PERPH_TYPE tem que ser QG (0x0d), como downstream. */
+ 	rc = regmap_read(qg->regmap, qg->base + QG_PERPH_TYPE_REG, &type);
+@@ -406,37 +502,66 @@
+ 		qg->bat_therm = NULL;
+ 	}
+ 
+-	/* SDAM opcional, só leitura. TODO nomes das cells (binding). */
++	/*
++	 * SDAM opcional, só leitura. TODO nomes das cells (binding).
++	 * -EPROBE_DEFER propaga: cell declarada no DT com provider
++	 * ainda não bindado não pode virar NULL definitivo. Sem
++	 * nvmem-cells no DT o erro é -ENOENT e segue opcional.
++	 */
+ 	qg->sdam_valid = devm_nvmem_cell_get(dev, "valid");
+-	if (IS_ERR(qg->sdam_valid))
++	if (IS_ERR(qg->sdam_valid)) {
++		if (PTR_ERR(qg->sdam_valid) == -EPROBE_DEFER)
++			return -EPROBE_DEFER;
+ 		qg->sdam_valid = NULL;
++	}
+ 	qg->sdam_soc = devm_nvmem_cell_get(dev, "soc");
+-	if (IS_ERR(qg->sdam_soc))
++	if (IS_ERR(qg->sdam_soc)) {
++		if (PTR_ERR(qg->sdam_soc) == -EPROBE_DEFER)
++			return -EPROBE_DEFER;
+ 		qg->sdam_soc = NULL;
++	}
+ 	qg->sdam_ocv = devm_nvmem_cell_get(dev, "ocv-uv");
+-	if (IS_ERR(qg->sdam_ocv))
++	if (IS_ERR(qg->sdam_ocv)) {
++		if (PTR_ERR(qg->sdam_ocv) == -EPROBE_DEFER)
++			return -EPROBE_DEFER;
+ 		qg->sdam_ocv = NULL;
++	}
++
++	/* Aloca antes de registrar: probe não falha depois do psy no ar. */
++	info = devm_kzalloc(dev, sizeof(*info), GFP_KERNEL);
++	if (!info)
++		return -ENOMEM;
+ 
+ 	cfg.drv_data = qg;
+ 	cfg.of_node = dev->of_node;
++	/*
++	 * power-supplies no DT aponta pro charger: o core defere o
++	 * registro se nenhum psy do charger existir ainda, e resolve
++	 * supplied_from pelo of_node (usb ou battery, ambos com
++	 * ONLINE — ver charger).
++	 */
+ 	qg->psy = devm_power_supply_register(dev, &qg_desc, &cfg);
+ 	if (IS_ERR(qg->psy))
+ 		return PTR_ERR(qg->psy);
+ 
+-	/* Tabela OCV do monitored-battery; sem ela CAPACITY degrada.
+-	 * Perfil tem que vir do DTBO stock Samsung, nunca de QRD. */
+-	qg->info = devm_kzalloc(dev, sizeof(*qg->info), GFP_KERNEL);
+-	if (!qg->info)
+-		return -ENOMEM;
+-	rc = power_supply_get_battery_info(qg->psy, qg->info);
++	/*
++	 * Tabela OCV do monitored-battery; sem ela CAPACITY degrada.
++	 * Perfil tem que vir do DTBO stock Samsung, nunca de QRD.
++	 * Publica sob lock: get_property concorrente vê NULL ou o
++	 * info inteiro, nunca meio caminho.
++	 */
++	rc = power_supply_get_battery_info(qg->psy, info);
++	mutex_lock(&qg->lock);
+ 	if (rc) {
+ 		dev_warn(dev, "sem monitored-battery (%d), CAPACITY via SDAM/-ENODATA\n",
+ 			 rc);
+ 		qg->info = NULL;
++	} else {
++		qg->info = info;
+ 	}
++	mutex_unlock(&qg->lock);
+ 
+-	platform_set_drvdata(pdev, qg);
+-	dev_info(dev, "QG PMI632 read-only em %#x (degrau 4)\n",
++	dev_info(dev, "QG PMI632 read-only em %#x (degrau 7)\n",
+ 		 qg->base);
+ 	return 0;
+ }
+@@ -444,10 +569,32 @@
+ static int pmi632_qg_remove(struct platform_device *pdev)
+ {
+ 	struct pmi632_qg *qg = platform_get_drvdata(pdev);
++	int rc = 0;
+ 
+-	if (qg->info)
++	/*
++	 * dead sob lock primeiro: get_property em voo termina, o
++	 * próximo vê -ENODEV, e o battery-info só é solto sem leitor.
++	 * Hold preso tenta soltar pra não congelar o gauge pro
++	 * próximo bind/bootloader.
++	 */
++	mutex_lock(&qg->lock);
++	qg->dead = true;
++	if (qg->hold_stuck) {
++		rc = regmap_update_bits(qg->regmap,
++					qg->base + QG_DATA_CTL2_REG,
++					QG_BURST_AVG_HOLD_BIT, 0);
++		if (rc)
++			dev_warn(qg->dev,
++				 "remove: clear do hold falhou: %d\n", rc);
++		else
++			qg->hold_stuck = false;
++	}
++	if (qg->info) {
+ 		power_supply_put_battery_info(qg->psy, qg->info);
+-	return 0;
++		qg->info = NULL;
++	}
++	mutex_unlock(&qg->lock);
++	return rc;
+ }
+ 
+ /*
+@@ -474,5 +621,5 @@
+ };
+ module_platform_driver(pmi632_qg_driver);
+ 
+-MODULE_DESCRIPTION("PMI632 QGauge read-only (degrau 4 A01)");
++MODULE_DESCRIPTION("PMI632 QGauge read-only (degrau 7 A01)");
+ MODULE_LICENSE("GPL");
+--- degrau6/dts/msm8937.dtsi	2026-12-17 00:04:50.506015114 +0000
++++ degrau7/dts/msm8937.dtsi	2026-12-18 05:41:35.006693461 +0000
+@@ -655,7 +655,11 @@
+ 
+ 			mdss_dsi0_phy: phy@1a94400 {
+ 				compatible = "qcom,dsi-phy-12nm";
+-				reg = <0x01a94400 0x300>, <0x01a94400 0x400>,
++				/* PLL e PHY dividem a janela 0x400:
++				 * stock pll_base=<0x1a94400 0x400> e
++				 * dsi_phy idem; offsets do PLL vao ate
++				 * DSIPHY_PLL_CTRL=0x3f8 (0x300 cortava). */
++				reg = <0x01a94400 0x400>, <0x01a94400 0x400>,
+ 				      <0x0193e000 0x30>;
+ 				reg-names = "dsi_pll", "dsi_phy", "dsi_phy_regulator";
+ 				#clock-cells = <1>; #phy-cells = <0>;
+--- degrau6/dts/samsung-a01q.dts	2026-12-17 00:04:50.506168835 +0000
++++ degrau7/dts/samsung-a01q.dts	2026-12-18 05:41:35.006810146 +0000
+@@ -54,7 +54,15 @@
+ 	vmmc-supply = <&pm8953_l8>; vqmmc-supply = <&pm8953_l5>;
+ 	pinctrl-names = "default", "sleep";
+ 	pinctrl-0 = <&sdc1_default>; pinctrl-1 = <&sdc1_sleep>;
+-	cap-mmc-highspeed; mmc-ddr-1_8v; mmc-hs200-1_8v; mmc-hs400-1_8v;
++	/*
++	 * degrau 7: HS400 fora ate HS200 provar em aparelho
++	 * (tuning nao provado; HS400 sem tuning = corrupcao
++	 * silenciosa de eMMC). CQE continua desligado de
++	 * proposito: sem "supports-cqe" o sdhci-msm nem chama
++	 * sdhci_msm_cqe_add_host. Nao adicionar nenhum dos
++	 * dois sem log de boot limpo em HS200.
++	 */
++	cap-mmc-highspeed; mmc-ddr-1_8v; mmc-hs200-1_8v;
+ 	status = "okay";
+ };
+ &sdhc_2 {
+@@ -123,6 +131,21 @@
+ };
+ 
+ &pm8953_regulators {
++	/*
++	 * degrau 7: rails do splash sem consumidor ativo
++	 * (l6=vddio DSI/painel, l17=vdd DSI -- phandles stock
++	 * 0x7c/0x7b; l10 sem consumidor nem no stock, provavel
++	 * DTBO). DSI/painel estao disabled, entao o
++	 * late-cleanup do regulator core desligaria os tres
++	 * ~30s apos o boot e mataria o splash do bootloader
++	 * (simplefb) no meio da sessao. always-on enquanto o
++	 * splash vive; tirar quando o KMS/painel assumir os
++	 * rails com consumidor de verdade.
++	 */
++	l6 { regulator-always-on; regulator-boot-on; };
++	l10 { regulator-always-on; regulator-boot-on; };
++	l17 { regulator-always-on; regulator-boot-on; };
++
+ 	pm8953_l9: l9 {
+ 		regulator-min-microvolt = <3000000>;
+ 		regulator-max-microvolt = <3300000>;
+@@ -307,13 +330,18 @@
+ 		 * regulators. Stock: pronto-vddcx = pm8953
+ 		 * s2-level, pronto-vddmx = s7-level-ao; o
+ 		 * rpmpd SDM439 da árvore mapeia VDDCX=SMPA2,
+-		 * VDDMX=SMPA7. NÃO-VERIFICADO: o stock vota
+-		 * MX na variante _ao (always-on) e aqui vai
+-		 * SDM439_VDDMX (não _AO) seguindo a forma
+-		 * mainline pronto-v3 — conferir na frente W1
+-		 * antes de ligar, é voto de tensão real.
+-		 * IDs SDM439_VDDCX=1/SDM439_VDDMX=4 existem no
+-		 * qcom-rpmpd.h da árvore comum.
++		 * VDDMX=SMPA7.
++		 * degrau 7: voto de corner provado no stock
++		 * (qcom,vddcx-voltage-level=<0x100 0 0x200>,
++		 * qcom,vddmx-voltage-level=<0x180 0 0x180>) e
++		 * implementado no qcom_wcnss.c (CX=NOM/0x100,
++		 * MX=TURBO/0x180, segurado do start ao stop).
++		 * Resíduo: stock vota MX na variante _ao
++		 * (só active) e aqui vai SDM439_VDDMX (active+
++		 * sleep) na forma mainline pronto-v3 — segura
++		 * o rail também em suspend, conservador pro
++		 * 1º boot, custo é consumo. IDs
++		 * SDM439_VDDCX=1/SDM439_VDDMX=4 no qcom-rpmpd.h.
+ 		 */
+ 		power-domains = <&rpmpd SDM439_VDDCX>,
+ 				<&rpmpd SDM439_VDDMX>;
+@@ -339,7 +367,14 @@
+ 		pinctrl-names = "default";
+ 		pinctrl-0 = <&wcnss_pin_a>;
+ 
+-		status = "okay"; /* degrau4 pronto-v3; firmware vendor */
++		/*
++		 * degrau4 pronto-v3; firmware vendor.
++		 * degrau 7: probe liga, mas o driver nao faz
++		 * auto_boot (no_auto_boot no pronto_v3_data):
++		 * start manual supervisionado via sysfs
++		 * remoteproc state, depois do log do 1o boot.
++		 */
++		status = "okay";
+ 
+ 		/*
+ 		 * Iris filho platform device: é o que o
+@@ -450,3 +485,10 @@
+ 		};
+ 	};
+ };
++
++/* Fecha o par do endpoint DSI (o lado do host nao apontava de
++ * volta). So fiacao de grafo: mdss/dsi/phy/painel seguem disabled
++ * e nenhum compatible de painel e' escolhido aqui. */
++&mdss_dsi0_out {
++	remote-endpoint = <&panel_in>;
++};
+--- degrau6/dts/pmi632.dtsi	2026-12-17 00:04:50.508192604 +0000
++++ degrau7/dts/pmi632.dtsi	2026-12-18 05:41:35.006873851 +0000
+@@ -128,4 +128,5 @@
+ 					regulator-min-microvolt = <4700000>;
+ 					regulator-max-microvolt = <6275000>;
+ 				};
++				};
+ 			};
+--- degrau6/a01q-510-degrau6.fragment	2026-12-17 00:02:33.207496343 +0000
++++ degrau7/a01q-510-degrau7.fragment	2026-12-18 05:41:35.063170625 +0000
+@@ -803,7 +803,7 @@
+ CONFIG_DMABUF_HEAPS_SYSTEM=y
+ # [NOVO] Um heap cma por área CMA (depends DMABUF_HEAPS&&DMA_CMA).
+ # ION e dma-heap coexistem: devices e cores separados, sem conflito.
+-CONFIG_DMABUF_HEAPS_CMA=y
++# CONFIG_DMABUF_HEAPS_CMA is not set
+ # [NOVO] udmabuf: memfd -> dma-buf (drivers/dma-buf/Kconfig:33, bool,
+ # depends DMA_SHARED_BUFFER + MEMFD_CREATE||COMPILE_TEST; ambos =y).
+ # Hoje n. Userspace gráfico novo e emulação usam; custo ~zero.
+@@ -1045,3 +1045,7 @@
+ CONFIG_EXT4_FS=y
+ CONFIG_OVERLAY_FS=y
+ # CONFIG_KSU_DEBUG is not set
++
++# Degrau 7: DMABUF_HEAPS_CMA desligado — /dev/dma_heap/ expunha
++# regioes CMA secure/qseecom mapeaveis, contornando o fail-closed
++# do shim ION legado. SYSTEM heap continua.
