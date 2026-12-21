@@ -1,6 +1,6 @@
 Package: com.lizi.ios26spoofer
 Name: iOS26Spoofer
-Version: 2.0.0
+Version: 2.0.2
 Architecture: iphoneos-arm64
 Description: Faz Muse e Spotify enxergarem iOS 26.2 (build 23C55) no iPhone 11 iOS 18.5 Dopamine rootless. Todas as superficies de versao. So atua nesses dois apps.
 Maintainer: Lizi
