@@ -1,4 +1,4 @@
-# iOS26Spoofer v2.0.0
+# iOS26Spoofer v2.0.2
 
 Tweak rootless (Dopamine 3.0, ElleKit) que faz **Muse** e **Spotify**
 enxergarem **iOS 26.2 (build 23C55, Darwin 25.2.0)** num iPhone 11
@@ -30,7 +30,11 @@ consistentes entre si. Fora desses dois processos, não hooka nada.
   (`@available(iOS 26, *)`) → verdadeiro até 26.2
 - Globais `kCFCoreFoundationVersionNumber` e
   `NSFoundationVersionNumber` sobrescritos no processo
-  (valores plausíveis pós-18, não conferidos contra um iOS 26 real)
+  (valores plausíveis pós-18, não conferidos contra um iOS 26 real).
+  v2.0.1: escrita protegida via `vm_protect` com restauração da
+  proteção original; se a página não abrir, essa superfície é
+  abandonada sem crashar o app (a v2.0.0 escrevia direto em página
+  somente-leitura e podia derrubar Muse/Spotify na abertura).
 
 Não alcançável daqui: checagem no servidor, leitura direta de
 `/System/Library/CoreServices/SystemVersion.plist`, APIs novas de
