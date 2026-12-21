@@ -18,8 +18,8 @@ set -eu
 
 REAL_LIPO="${LIPO_REAL:-}"
 if [ -z "$REAL_LIPO" ]; then
-    if [ -x /usr/bin/llvm-lipo-18 ]; then
-        REAL_LIPO=/usr/bin/llvm-lipo-18
+    if [ -x /usr/bin/llvm-lipo-23 ]; then
+        REAL_LIPO=/usr/bin/llvm-lipo-23
     elif command -v llvm-lipo >/dev/null 2>&1; then
         REAL_LIPO=$(command -v llvm-lipo)
     else
