@@ -9,7 +9,7 @@ include $(THEOS)/makefiles/common.mk
 TWEAK_NAME = iOS26Spoofer
 
 iOS26Spoofer_FILES = Tweak.x
-iOS26Spoofer_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
+iOS26Spoofer_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -fno-ptrauth-calls -fno-ptrauth-returns
 iOS26Spoofer_FRAMEWORKS = UIKit Foundation
 iOS26Spoofer_LDFLAGS = -F$(THEOS)/vendor/lib -fuse-ld=lld
 
