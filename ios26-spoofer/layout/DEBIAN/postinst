@@ -1,4 +1,4 @@
 #!/bin/sh
-# iOS26Spoofer — pós-instalação, v1.0.0
+# iOS26Spoofer — pós-instalação, v2.0.0
 # SEM respring automático. Respring manual via Dopamine/PowerApp.
 exit 0
